@@ -18,7 +18,8 @@ export const DECK: CardKind[] = [
   ...Array(4).fill('cancelled'),
   ...Array(4).fill('signal'),
   ...Array(3).fill('amnesia'),
-  ...Array(4).fill('veto'),
+  // Veto is the rare one: 1 in 12 cards (it was 4 in 15)
+  ...Array(1).fill('veto'),
 ];
 
 export const HAND_LIMIT = 6;

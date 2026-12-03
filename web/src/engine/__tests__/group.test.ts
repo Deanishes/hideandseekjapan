@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { firstChoice, removePlayer, joinMatch, keptHand, nextRound, seekerOf, seekersOf, startMatch, finishRound, leaders, updatePlayer, type Match } from '../versus';
-import { cardBlock, hiderKeep, type Engine, bonusMinutes, powerBlock, type GameState } from '../game';
+import { cardBlock, hiderKeep, turnTimeout, type Engine, bonusMinutes, powerBlock, type GameState } from '../game';
 import { DECK } from '../cards';
 import { pickFirst, radiusFor, turnLabel } from '../versus';
 
@@ -10,6 +10,16 @@ const base = (mode: 'duel' | 'group'): Match => ({
 });
 
 describe('multiplayer', () => {
+  it('Veto is rare; running out of turn time adds an hour to the hider', () => {
+    expect(DECK.filter((c) => c === 'veto').length).toBe(1);
+    expect(DECK.length).toBe(12);
+    const g = { status: 'playing', time: 40, log: [] } as unknown as GameState;
+    const n = turnTimeout(g, 60);
+    expect(n.time).toBe(100);
+    expect(n.log).toEqual([{ t: 'timeout', minutes: 60, time: 100 }]);
+    expect(g.time).toBe(40);
+    expect(turnTimeout({ ...g, status: 'found' } as GameState, 60).time).toBe(40);
+  });
   it('the host removes a quiet player: in the lobby, as a seeker, as the hider, down to one player', () => {
     const E = { data: { playable: [7], stations: { 7: { ja: '東京', modes: ['shinkansen'] } } } } as unknown as Engine;
     let l = base('group');

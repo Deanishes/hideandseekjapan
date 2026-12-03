@@ -25,7 +25,9 @@ export type LogEntry =
   | { t: 'shift'; n: number; time: number }
   | { t: 'split'; text: string; removed: number; time: number }
   | { t: 'found'; at: number; time: number }
-  | { t: 'giveup'; time: number };
+  | { t: 'giveup'; time: number }
+  /** multiplayer: the seekers' turn timer ran out; minutes added to the hider's time */
+  | { t: 'timeout'; minutes: number; time: number };
 
 export type PhotoKind = 'area' | 'station' | 'statue' | 'mountain' | 'shrine' | 'castle' | 'bridge';
 export interface Photo {
@@ -688,6 +690,15 @@ export function giveUp(g0: GameState): GameState {
   const g: GameState = structuredClone(g0);
   g.status = 'gaveup';
   g.log.push({ t: 'giveup', time: g.time });
+  return g;
+}
+
+/** multiplayer: the seekers let the turn timer run out: the penalty goes on the game time (the hider's score) */
+export function turnTimeout(g0: GameState, minutes: number): GameState {
+  if (g0.status !== 'playing') return g0;
+  const g: GameState = structuredClone(g0);
+  g.time += minutes;
+  g.log.push({ t: 'timeout', minutes, time: g.time });
   return g;
 }
 

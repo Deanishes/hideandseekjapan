@@ -714,3 +714,11 @@ details.howto[open] summary { border-bottom: 1px solid var(--hairline); }
   .ping-wave, .ping-dot, .ts-ring { animation: none; }
   .ping-wave { display: none; }
 }
+
+/* the bonus next to the game time, and the seekers' turn timer */
+.hud .stat b .hud-bonus { font-size: 12px; color: var(--ash); letter-spacing: 0; }
+.hud .turn-clock b { font-variant-numeric: tabular-nums; }
+.hud .turn-clock.low b { color: #e0452b; animation: turn-blink 1s steps(2, start) infinite; }
+@keyframes turn-blink { 50% { opacity: 0.55; } }
+@media (prefers-reduced-motion: reduce) { .hud .turn-clock.low b { animation: none; } }
+@media (max-width: 520px) { .hud .stat b .hud-bonus { display: block; font-size: 11px; line-height: 1.1; } }

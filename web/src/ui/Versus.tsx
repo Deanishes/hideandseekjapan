@@ -2,16 +2,16 @@ import { useEffect, useMemo, useRef, useState } from 'react';
 import { ASK_BONUS, CARD_INFO, HAND_LIMIT, SEEKER_INFO, type CardKind } from '../engine/cards';
 import { fmtTime, stDist, fmtKm } from '../engine/data';
 import { fetchPhoto } from '../engine/photo';
-import { PHOTO_INFO, askContext, askPhoto, cardBonus, cardBlock, hiderDiscard, hiderKeep, hiderPlay, letterQuestions, reachableWithin, type Engine, type GameState } from '../engine/game';
+import { PHOTO_INFO, turnTimeout, askContext, askPhoto, cardBonus, cardBlock, hiderDiscard, hiderKeep, hiderPlay, letterQuestions, reachableWithin, type Engine, type GameState } from '../engine/game';
 import { buildQuestions } from '../engine/questions';
 import type { Category } from '../engine/questions';
 import { journeyTo, shortestTree } from '../engine/routing';
 import {
-  CONFIRM_SECONDS, EMOTES, EMOTE_COOLDOWN, HIDER_EMOTES, removePlayer, radiusFor, turnLabel, GIVEUP_PENALTY, MAX_GROUP, SEEKER_MOVES, applyAct, hourlyDraws, bonusOf, finishRound, firstChoice, isGroup, joinMatch, leaders, maskGame,
+  CONFIRM_SECONDS, TURN_SECONDS, TURN_PENALTY, EMOTES, EMOTE_COOLDOWN, HIDER_EMOTES, removePlayer, radiusFor, turnLabel, GIVEUP_PENALTY, MAX_GROUP, SEEKER_MOVES, applyAct, hourlyDraws, bonusOf, finishRound, firstChoice, isGroup, joinMatch, leaders, maskGame,
   newMatch, nextRound, roomCode, seekerLabel, seekersOf, startMatch, startRound, totals, updatePlayer, writerOf, type Act, type Match, type MatchMode, type Player,
 } from '../engine/versus';
 import { Room } from '../net';
-import Game, { HIDER_ICON, HereSign, Log, type SeekerAction } from './Game';
+import Game, { HIDER_ICON, HereSign, Log, TurnClock, type SeekerAction } from './Game';
 import Icon from './Icon';
 import { useActivity } from './Activity';
 import MapView, { type RideAnim } from './MapView';
@@ -289,7 +289,7 @@ export default function Versus({ engine: E, onExit, initialCode }: { engine: Eng
       // look the photo up on this (the hider's) device, then answer
       if (photoJobs.current.has(a.id)) return;
       photoJobs.current.add(a.id);
-      if (clear) publish(base);
+      publish({ ...base, turnAt: Date.now() });
       fetchPhoto(a.kind, E.data.stations[p.hide], p.seedKey).then((ph) => {
         const m2 = mRef.current, p2 = pRef.current;
         if (!m2 || !p2 || m2.phase !== 'seek' || m2.done.includes(a.id)) return;
@@ -302,8 +302,34 @@ export default function Versus({ engine: E, onExit, initialCode }: { engine: Eng
     const done = [...base.done, a.id].slice(-80);
     if (!n) { publish({ ...base, done }); return; }
     if (n.status !== 'playing') publish({ ...finishRound(base, n), done }, n);
-    else publish({ ...base, game: maskGame(n), done }, n);
+    else publish({ ...base, game: maskGame(n), done, turnAt: Date.now() }, n);
   }
+
+  // the hider's device keeps the seekers' turn timer: out of time adds TURN_PENALTY minutes and
+  // starts a new turn. It waits while the team is voting on a move.
+  useEffect(() => {
+    if (!code) return;
+    const t = setInterval(() => {
+      const m = mRef.current, p = pRef.current;
+      if (!m || !p || m.phase !== 'seek' || writerOf(m) !== self.id || p.status !== 'playing' || m.proposal) return;
+      if (!m.turnAt) { publish({ ...m, turnAt: Date.now() }); return; }  // a round from before the timer
+      if (Date.now() - m.turnAt < TURN_SECONDS * 1000) return;
+      const n = turnTimeout(p, TURN_PENALTY);
+      publish({ ...m, game: maskGame(n), turnAt: Date.now() }, n);
+    }, 1000);
+    return () => clearInterval(t);
+  }, [code]);  // eslint-disable-line react-hooks/exhaustive-deps
+
+  // seconds left in the seekers' turn. The hider's clock may differ from this one, so a start time
+  // that looks wrong here counts from when this device first saw it.
+  const turnSeen = useRef<{ at: number; local: number } | null>(null);
+  if (match?.turnAt && turnSeen.current?.at !== match.turnAt) {
+    const el = Date.now() - match.turnAt;
+    turnSeen.current = { at: match.turnAt, local: el >= -2000 && el <= TURN_SECONDS * 1000 ? match.turnAt : Date.now() };
+  }
+  const turn = match?.phase === 'seek' && match.turnAt && turnSeen.current
+    ? { left: Math.max(0, TURN_SECONDS - Math.floor((Date.now() - turnSeen.current.local) / 1000)), paused: !!match.proposal }
+    : null;
 
   function handleAct(a: Act) {
     const m = mRef.current;
@@ -527,7 +553,7 @@ export default function Versus({ engine: E, onExit, initialCode }: { engine: Eng
     if (amHider) {
       return (
         <HiderView
-          e={E} match={match} priv={priv} opponent={opponent} notice={notice} status={status} onExit={leave} onEmote={emoteHider} players={panel}
+          e={E} match={match} priv={priv} opponent={opponent} notice={notice} status={status} onExit={leave} onEmote={emoteHider} players={panel} turn={turn}
           onPlay={(i, cat) => {
             if (!priv) return;
             const r = hiderPlay(priv, i, cat);
@@ -557,7 +583,7 @@ export default function Versus({ engine: E, onExit, initialCode }: { engine: Eng
           slot={null}
           onExit={leave}
           remote={{
-            state: match.game, send: sendSeeker, color: colorOf(self.color), pending: !!pending || !!proposal, opponent, emotes: EMOTES, onEmote: emote, players: panel,
+            state: match.game, send: sendSeeker, color: colorOf(self.color), pending: !!pending || !!proposal, opponent, emotes: EMOTES, onEmote: emote, players: panel, turn,
             pendingText: proposal ? (proposal.by === self.id ? `Waiting for your team to confirm · ${left}s` : 'Your team is deciding…') : undefined,
             notes: isGroup(match) && seekersOf(match).length > 1 ? {
               by: self.name.trim() || 'A seeker',
@@ -849,6 +875,7 @@ function Setup({ self, onSelf, onCreate, onJoin, onExit }: { self: Player; onSel
               <li><span className="ic"><Icon name="search" size={16} /></span><span><b>Seek</b>The seeker asks questions and rides trains, exactly like the daily hunt. The hider’s device answers automatically and truthfully.</span></li>
               <li><span className="ic"><Icon name="eye" size={16} /></span><span><b>Watch</b>The hider sees the seeker live: where they are, how far away by train, what they have ruled out.</span></li>
               <li><span className="ic"><Icon name="curse" size={16} /></span><span><b>Fight back</b>After every question the hider picks one of 2 or 3 cards (or none); questions are the only way to get cards. Cards can be played any time: Cancelled train, Signal failure, Amnesia on a category of the hider’s choice, or an armed Veto. The hand holds {HAND_LIMIT} cards; over that, the hider uses or discards one.</span></li>
+              <li><span className="ic"><Icon name="clock" size={16} /></span><span><b>Turn timer</b>The seekers have {TURN_SECONDS / 60} minutes for each move (a question, a ride, a card). If the timer runs out, the hider gets +{TURN_PENALTY / 60} h and a new turn starts.</span></li>
               <li><span className="ic"><Icon name="ride" size={16} /></span><span><b>{mode === 'duel' ? 'Swap' : 'Take turns'}</b>Once found, {mode === 'duel' ? 'the seeker hides next' : 'the next player in the group hides'}, starting from the spot just found, with 4 h 30 of travel to hide.</span></li>
               <li><span className="ic"><Icon name="flag" size={16} /></span><span><b>Win</b>Each hider’s time adds up: the game time the seekers took to find them, plus the Added Time Bonus of 5 min for every card a question drew. Longest total wins. Giving up as seeker costs a 60 min penalty.</span></li>
             </ul>
@@ -927,11 +954,12 @@ function HiderPick({ e, match, onPick, onExit, status }: { e: Engine; match: Mat
   );
 }
 
-function HiderView({ e, match, priv, opponent, notice, status, onExit, onPlay, onDiscard, onKeep, onEmote, proposal, players }: {
+function HiderView({ e, match, priv, opponent, notice, status, onExit, onPlay, onDiscard, onKeep, onEmote, proposal, players, turn }: {
   e: Engine; match: Match; priv: GameState | null; opponent: string; notice: string | null; status: React.ReactNode;
   onExit: () => void; onPlay: (index: number, cat?: Category) => void; onDiscard: (index: number) => void; onKeep: (index: number) => void; onEmote: (t: string) => void;
   proposal: { label: string; by: string; left: number } | null;
   players?: PlayersPanel;
+  turn?: { left: number; paused: boolean } | null;
 }) {
   const S = e.data.stations;
   const settings = useSettings(players);
@@ -963,6 +991,7 @@ function HiderView({ e, match, priv, opponent, notice, status, onExit, onPlay, o
       else if (l.t === 'photo' && l.photo) setToast(`${opponent} asked for a photo: ${PHOTO_INFO[l.kind].name}. Sent.`);
       else if (l.t === 'power') setToast(`${opponent} used ${SEEKER_INFO[l.card].name}`);
       else if (l.t === 'shift') setToast('Another game hour: you drew a card.');
+      else if (l.t === 'timeout') setToast(`${opponent} ran out of time: +${l.minutes % 60 ? fmtTime(l.minutes) : `${l.minutes / 60} h`} to your time`);
       else if (l.t === 'endgame') setToast(`${opponent} is on the Final Approach: ${l.left} stations left`);
     }
   }, [g.log.length]);  // eslint-disable-line react-hooks/exhaustive-deps
@@ -1001,7 +1030,8 @@ function HiderView({ e, match, priv, opponent, notice, status, onExit, onPlay, o
       {notes.ui}
       <header className="hud glass">
         <button className="iconbtn" onClick={onExit} aria-label="Leave room"><Icon name="back" /></button>
-        <div className="stat"><b>{fmtTime(g.time)}</b><span>Hidden for</span></div>
+        <div className="stat"><b>{fmtTime(g.time)}{priv && <small className="hud-bonus"> (+{bonusOf(priv)} Added Bonus)</small>}</b><span>Hidden for</span></div>
+        {turn && <><div className="sep" /><TurnClock turn={turn} label="Their turn" /></>}
         <div className="sep" />
         <div className="stat"><b>{isFinite(heat) ? fmtTime(heat) : '—'}</b><span>Seeker away</span></div>
         <div className="sep" />
@@ -1181,3 +1211,4 @@ function EmoteFx({ emo, name, onDone }: { emo: string; name: string; onDone: () 
     </div>
   );
 }
+

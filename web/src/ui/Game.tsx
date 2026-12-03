@@ -47,6 +47,8 @@ export interface Remote {
   players?: PlayersPanel;
   /** group play: map notes shared with the other seekers */
   notes?: NoteShare;
+  /** multiplayer: seconds left in the seekers' turn (paused while the team votes) */
+  turn?: { left: number; paused: boolean } | null;
   /** group play: pings on the map, and the station each teammate has picked */
   team?: {
     pings: TeamPing[];
@@ -315,6 +317,8 @@ export default function Game({ engine: E, initial, slot, onExit, onNewPractice, 
       } else if (l.t === 'reward') {
         setAnswer((a) => (a ? { ...a, rewards: l.cards, lost: l.lost } : a));
         for (const c of l.cards) explainItems.push({ kind: 'power', card: c });
+      } else if (l.t === 'timeout' && remote) {
+        toastMsg = { text: `Turn timer ran out: +${l.minutes % 60 ? fmtTime(l.minutes) : `${l.minutes / 60} h`} to ${remote.opponent}’s time.` };
       } else if (l.t === 'shift' && remote) {
         toastMsg = { text: `Another hour gone: ${remote.opponent} draws a card.` };
       } else if (l.t === 'ride') {
@@ -497,9 +501,10 @@ export default function Game({ engine: E, initial, slot, onExit, onNewPractice, 
 
       <header className="hud glass">
         <button className="iconbtn" onClick={onExit} aria-label="Back to start"><Icon name="back" /></button>
-        <div className="stat"><b>{fmtTime(g.time)}</b><span>Game time</span></div>
+        <div className="stat"><b>{fmtTime(g.time)}<small className="hud-bonus"> (+{remote ? g.qBonus ?? 0 : bonusMinutes(g)} Added Bonus)</small></b><span>Game time</span></div>
         <div className="sep" />
         <div className="stat"><b className="red">{g.candidates.length.toLocaleString('en')}</b><span>Possible</span></div>
+        {remote?.turn && <><div className="sep" /><TurnClock turn={remote.turn} label="Your turn" /></>}
         <div className="spacer" />
         {remote && <span className="role-pill" title={`You are seeking ${remote.opponent}`}><Icon name="search" size={14} /><span className="lbl">Seeking {remote.opponent}</span></span>}
         <div className="chips">
@@ -1018,6 +1023,7 @@ export function Log({ g, e, large }: { g: GameState; e: Engine; large?: boolean 
           case 'draw': return null;
           case 'found': return <li key={i} className="ride"><span className="tm">{fmtTime(l.time)}</span><span><b>Found!</b> The hider was at {S[l.at].en}.</span></li>;
           case 'giveup': return <li key={i} className="bad"><span className="tm">{fmtTime(l.time)}</span><span>Gave up.</span></li>;
+          case 'timeout': return <li key={i} className="bad"><span className="tm">{fmtTime(l.time)}</span><span>Turn timer ran out: <b>+{l.minutes % 60 ? fmtTime(l.minutes) : `${l.minutes / 60} h`}</b> to the hider’s time.</span></li>;
         }
       })}
     </ul>
@@ -1117,5 +1123,15 @@ function PhotoView({ p, reveal, small }: { p: Photo; reveal: boolean; small?: bo
         </div>
       )}
     </>
+  );
+}
+
+/** the seekers' turn timer in the top bar (mm:ss); red in the last minute */
+export function TurnClock({ turn, label }: { turn: { left: number; paused: boolean }; label: string }) {
+  const m = Math.floor(turn.left / 60), s = String(turn.left % 60).padStart(2, '0');
+  return (
+    <div className={'stat turn-clock' + (turn.left <= 60 && !turn.paused ? ' low' : '')} role="timer" aria-label={`${label}: ${m} minutes ${s} seconds left${turn.paused ? ', paused while the team votes' : ''}`}>
+      <b>{turn.paused ? 'Vote' : `${m}:${s}`}</b><span>{label}</span>
+    </div>
   );
 }

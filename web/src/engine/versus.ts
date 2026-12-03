@@ -50,6 +50,8 @@ export interface Match {
   /** waiting lobby: the host's choice of first hider (a player index, or random), seen by everyone */
   firstPick?: number | 'random';
   proposal?: Proposal | null;
+  /** when the seekers' current turn started (the hider's clock, ms); they have TURN_SECONDS per move */
+  turnAt?: number;
   /** ids of players the host removed; they can't join this room again */
   kicked?: string[];
   /** a short message for everyone (or one player) */
@@ -88,6 +90,15 @@ export const MAX_GROUP = 8;
 export const BASE_RADIUS = 210; // 3 h 30 from Tokyo
 export const LATER_RADIUS = 270; // 4 h 30 from every hiding spot after the first find
 export const GIVEUP_PENALTY = 60;
+/** the seekers have this long (real time) for each move; running out adds TURN_PENALTY game minutes */
+export const TURN_SECONDS = testTurnSeconds() ?? 300;
+/** browser tests only: ?turn=N shortens the timer, and only on localhost (so nobody can use it to farm penalties) */
+function testTurnSeconds(): number | null {
+  if (typeof location === 'undefined' || !/^(localhost|127\.0\.0\.1)$/.test(location.hostname)) return null;
+  const v = Number(new URLSearchParams(location.search).get('turn'));
+  return v >= 5 && v < 300 ? v : null;
+}
+export const TURN_PENALTY = 60;
 export const EMOTES = ['Getting warmer?', 'Nice try', 'Tick tock', 'So close', 'Good luck', 'Well played'];
 /** the hider's emote bar (next to the cards): each plays an animation and a sound on the seekers' screens */
 export const HIDER_EMOTES: { id: string; label: string; glyph: string }[] = [
@@ -248,7 +259,7 @@ export function startRound(e: Engine, m: Match, hide: number): { match: Match; p
   const tree = shortestTree(e.net, m.start);
   if (hide === m.start || !(tree.time[hide] <= m.radius) || !e.data.stations[hide]?.play) return null;
   const priv = newVersusGame(e, m.start, hide, m.radius, `${m.code}:${m.round}:${hide}`);
-  return { match: { ...m, phase: 'seek', game: maskGame(priv), done: [] }, priv };
+  return { match: { ...m, phase: 'seek', game: maskGame(priv), done: [], turnAt: Date.now() }, priv };
 }
 
 /** hider device: apply one seeker action to the private game */
