@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { joinMatch, keptHand, nextRound, seekerOf, seekersOf, startGroup, finishRound, leaders, type Match } from '../versus';
-import type { GameState } from '../game';
+import { hiderKeep, bonusMinutes, type GameState } from '../game';
+import { radiusFor } from '../versus';
 
 const base = (mode: 'duel' | 'group'): Match => ({
   v: 1, code: 'ABCDE', rev: 1, by: 'a', phase: 'lobby', players: [{ id: 'a', name: 'A' }], rounds: mode === 'group' ? 2 : 2,
@@ -34,5 +35,20 @@ describe('multiplayer', () => {
     expect(h.length).toBe(6);
     expect(h).not.toContain('cancelled');
     expect(h).not.toContain('signal');
+  });
+
+  it('the hider keeps one card of a multi-card draw; bonuses add up', () => {
+    const g = { hand: ['veto'], discard: [], picks: [['bonus15', 'cancelled', 'bonus60']], qBonus: 15 } as unknown as GameState;
+    const n = hiderKeep(g, 2);
+    expect(n.hand).toEqual(['veto', 'bonus60']);
+    expect(n.discard).toEqual(['bonus15', 'cancelled']);
+    expect(n.picks).toEqual([]);
+    expect(bonusMinutes(n)).toBe(75);
+  });
+
+  it('reach is 3 h 30 from Tokyo, then 4 h 30', () => {
+    expect(radiusFor(1)).toBe(210);
+    expect(radiusFor(2)).toBe(270);
+    expect(radiusFor(5)).toBe(270);
   });
 });

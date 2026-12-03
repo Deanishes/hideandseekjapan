@@ -1,5 +1,5 @@
 import {
-  CARD_INFO, DECK, HAND_LIMIT, REWARD_ONE, REWARD_TWO, SEEKER_DECK, SEEKER_HAND_LIMIT, cardValue,
+  ASK_BONUS, CARD_INFO, DECK, HAND_LIMIT, REWARD_ONE, REWARD_TWO, SEEKER_DECK, SEEKER_HAND_LIMIT, cardValue,
   type CardKind, type SeekerKind,
 } from './cards';
 import { stDist, type GameData, type Station } from './data';
@@ -89,6 +89,10 @@ export interface GameState {
   /** 1v1: game time at which the current seeker shift started */
   shiftStart?: number;
   shiftNo?: number;
+  /** minutes added to the final time by questions asked (ASK_BONUS per card drawn) */
+  qBonus?: number;
+  /** multiplayer: cards drawn together, waiting for the hider to keep one */
+  picks?: CardKind[][];
   status: 'playing' | 'found' | 'gaveup';
 }
 
@@ -226,6 +230,17 @@ export function hiderDiscard(g0: GameState, index: number): GameState {
   return g;
 }
 
+/** multiplayer: the hider keeps one card of the oldest waiting draw; the rest are discarded */
+export function hiderKeep(g0: GameState, index: number): GameState {
+  const set = g0.picks?.[0];
+  if (!set || !set[index]) return g0;
+  const g: GameState = structuredClone(g0);
+  const [first] = g.picks!.splice(0, 1);
+  g.hand.push(first[index]);
+  g.discard.push(...first.filter((_, i) => i !== index));
+  return g;
+}
+
 /** upgrade a saved game from an older version */
 export function migrate(g: GameState | (Omit<GameState, 'v'> & { v: number })): GameState {
   const x = g as GameState;
@@ -287,6 +302,7 @@ export function askPhoto(g0: GameState, kind: PhotoKind, photo: Photo | null): G
   g.log.push({ t: 'photo', kind, photo, cost, time: g.time, at: g.here });
   if (photo) {
     const extra: LogEntry[] = [];
+    g.qBonus = (g.qBonus ?? 0) + ASK_BONUS;
     drawCards(g, 1, rng, extra);
     g.log.push(...extra);
   }
@@ -324,42 +340,58 @@ function checkEndgame(g: GameState) {
 }
 
 function drawCards(g: GameState, n: number, rng: Rng, out: LogEntry[]) {
+  const drawn: CardKind[] = [];
   for (let i = 0; i < n; i++) {
     if (!g.deck.length) {
       g.deck = rng.shuffle(g.discard);
       g.discard = [];
-      if (!g.deck.length) return;
+      if (!g.deck.length) break;
     }
-    const c = g.deck.pop()!;
-    const info = CARD_INFO[c];
-    // the computer hider plays a curse at once when it can; a human (1v1) hider keeps it
-    if (info.type === 'curse' && g.mode !== 'versus') {
-      const canPlay = c === 'amnesia' ? !g.amnesia || g.qCount >= g.amnesia.until : !g.curse;
-      if (canPlay && g.effects.shield) {
-        g.effects.shield = false;
-        out.push({ t: 'blocked', card: c, time: g.time });
-      } else if (canPlay && c === 'amnesia') {
-        const cats: Category[] = ['radar', 'matching', 'measuring', 'transit'];
-        const cat = rng.pick(cats);
-        g.amnesia = { cat, until: g.qCount + 3 };
-        out.push({ t: 'curse', card: c, time: g.time, detail: cat });
-      } else if (canPlay) {
-        g.curse = c;
-        out.push({ t: 'curse', card: c, time: g.time });
-      }
-      g.discard.push(c);
-      continue;
-    }
-    g.hand.push(c);
+    drawn.push(g.deck.pop()!);
   }
-  // a human hider chooses what to use or discard when over the limit (see hiderDiscard)
-  while (g.mode !== 'versus' && g.hand.length > HAND_LIMIT) {
+  if (!drawn.length) return;
+  out.push({ t: 'draw', n: drawn.length, time: g.time });
+  // a human (multiplayer) hider keeps one card of each draw: a single card goes straight to the hand
+  if (g.mode === 'versus') {
+    if (drawn.length === 1) g.hand.push(drawn[0]);
+    else (g.picks ??= []).push(drawn);
+    return;
+  }
+  // the computer hider keeps one card too: a curse it can play right now, else the most valuable card
+  const playable = (c: CardKind) => CARD_INFO[c].type === 'curse' && (c === 'amnesia' ? !g.amnesia || g.qCount >= g.amnesia.until : !g.curse);
+  let pick = drawn.findIndex(playable);
+  if (pick < 0) {
+    pick = 0;
+    for (let i = 1; i < drawn.length; i++) if (cardValue(drawn[i]) > cardValue(drawn[pick])) pick = i;
+  }
+  const c = drawn[pick];
+  g.discard.push(...drawn.filter((_, i) => i !== pick));
+  if (playable(c)) {
+    if (g.effects.shield) {
+      g.effects.shield = false;
+      out.push({ t: 'blocked', card: c, time: g.time });
+    } else if (c === 'amnesia') {
+      const cats: Category[] = ['radar', 'matching', 'measuring', 'transit'];
+      const cat = rng.pick(cats);
+      g.amnesia = { cat, until: g.qCount + 3 };
+      out.push({ t: 'curse', card: c, time: g.time, detail: cat });
+    } else {
+      g.curse = c;
+      out.push({ t: 'curse', card: c, time: g.time });
+    }
+    g.discard.push(c);
+    return;
+  }
+  if (CARD_INFO[c].type === 'curse') {
+    g.discard.push(c);
+    return;
+  }
+  g.hand.push(c);
+  while (g.hand.length > HAND_LIMIT) {
     let worst = 0;
-    const val = (k: CardKind) => (g.mode === 'versus' && CARD_INFO[k].type === 'curse' ? 2.5 : cardValue(k));
-    for (let i = 1; i < g.hand.length; i++) if (val(g.hand[i]) < val(g.hand[worst])) worst = i;
+    for (let i = 1; i < g.hand.length; i++) if (cardValue(g.hand[i]) < cardValue(g.hand[worst])) worst = i;
     g.discard.push(g.hand.splice(worst, 1)[0]);
   }
-  out.push({ t: 'draw', n, time: g.time });
 }
 
 function earnPowers(g: GameState, n: number, rng: Rng, out: LogEntry[]): SeekerKind[] {
@@ -427,6 +459,7 @@ export function ask(e: Engine, g0: GameState, q: Question): AskResult {
   const earn = before >= POWER_UNLOCK || g.endgame || keep.length <= ENDGAME_AT ? 0 : share >= REWARD_TWO ? 2 : share >= REWARD_ONE ? 1 : 0;
   const rewards = earnPowers(g, earn, rng, extra);
   const lostEntry = extra.find((l) => l.t === 'reward') as Extract<LogEntry, { t: 'reward' }> | undefined;
+  g.qBonus = (g.qBonus ?? 0) + ASK_BONUS * q.draws;
   drawCards(g, q.draws, rng, extra);
   g.log.push(...extra);
   checkEndgame(g);
@@ -632,7 +665,12 @@ export function giveUp(g0: GameState): GameState {
   return g;
 }
 
+/** minutes added at the end: the question bonus plus Added Time Bonus cards the hider still holds */
 export function bonusMinutes(g: GameState): number {
+  return (g.qBonus ?? 0) + cardBonus(g);
+}
+
+export function cardBonus(g: GameState): number {
   return g.hand.reduce((a, c) => a + (CARD_INFO[c].type === 'bonus' ? CARD_INFO[c].minutes ?? 0 : 0), 0);
 }
 

@@ -1,6 +1,10 @@
-export type CardKind = 'bonus5' | 'bonus10' | 'bonus20' | 'cancelled' | 'signal' | 'amnesia' | 'veto';
+/** bonus5/10/20 are kept only so games saved before the Added Time Bonus cards still load */
+export type CardKind = 'bonus15' | 'bonus30' | 'bonus60' | 'bonus5' | 'bonus10' | 'bonus20' | 'cancelled' | 'signal' | 'amnesia' | 'veto';
 
 export const CARD_INFO: Record<CardKind, { name: string; type: 'bonus' | 'curse' | 'action'; text: string; minutes?: number }> = {
+  bonus15: { name: 'Added Time Bonus +15', type: 'bonus', text: '+15 min on your hiding time if you still hold it when you are found.', minutes: 15 },
+  bonus30: { name: 'Added Time Bonus +30', type: 'bonus', text: '+30 min on your hiding time if you still hold it when you are found.', minutes: 30 },
+  bonus60: { name: 'Added Time Bonus +60', type: 'bonus', text: '+60 min on your hiding time if you still hold it when you are found.', minutes: 60 },
   bonus5: { name: 'Time bonus S', type: 'bonus', text: '+5 min on your final time if the hider still holds it.', minutes: 5 },
   bonus10: { name: 'Time bonus M', type: 'bonus', text: '+10 min on your final time if the hider still holds it.', minutes: 10 },
   bonus20: { name: 'Time bonus L', type: 'bonus', text: '+20 min on your final time if the hider still holds it.', minutes: 20 },
@@ -11,9 +15,9 @@ export const CARD_INFO: Record<CardKind, { name: string; type: 'bonus' | 'curse'
 };
 
 export const DECK: CardKind[] = [
-  ...Array(10).fill('bonus5'),
-  ...Array(6).fill('bonus10'),
-  ...Array(3).fill('bonus20'),
+  ...Array(5).fill('bonus15'),
+  ...Array(3).fill('bonus30'),
+  ...Array(1).fill('bonus60'),
   ...Array(3).fill('cancelled'),
   ...Array(3).fill('signal'),
   ...Array(2).fill('amnesia'),
@@ -21,10 +25,12 @@ export const DECK: CardKind[] = [
 ];
 
 export const HAND_LIMIT = 6;
+/** every question adds this much to the final time per card it draws (5 to 15 min a question) */
+export const ASK_BONUS = 5;
 
 export function cardValue(k: CardKind): number {
   // used for discarding when over the hand limit: lowest value goes first
-  return { bonus5: 1, bonus10: 2, bonus20: 4, veto: 3, cancelled: 0, signal: 0, amnesia: 0 }[k];
+  return { bonus15: 3, bonus30: 5, bonus60: 8, bonus5: 1, bonus10: 2, bonus20: 4, veto: 3, cancelled: 0, signal: 0, amnesia: 0 }[k];
 }
 
 // ---------------------------------------------------------------- seeker powers

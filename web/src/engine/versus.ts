@@ -11,7 +11,8 @@ import {
 import { buildQuestions } from './questions';
 import { journeyTo, shortestTree } from './routing';
 
-export interface Player { id: string; name: string }
+/** color: a hex from the palette in ui/Colors, for the player's dot on the map */
+export interface Player { id: string; name: string; color?: string }
 export interface RoundResult { round: number; hider: number; time: number; bonus: number; spot: number; found: boolean }
 
 export type Phase = 'lobby' | 'pick' | 'seek' | 'roundEnd' | 'done';
@@ -58,7 +59,7 @@ type SeekerMove =
   | { type: 'giveup' };
 
 export type Act =
-  | { id: string; from: string; type: 'join'; name: string }
+  | { id: string; from: string; type: 'join'; name: string; color?: string }
   | ({ id: string; from: string; label?: string } & SeekerMove)
   | { id: string; from: string; type: 'vote'; pid: string; yes: boolean }
   | { id: string; from: string; type: 'emote'; text: string }
@@ -69,12 +70,12 @@ export const SEEKER_MOVES = ['ask', 'ride', 'power', 'split', 'photo', 'giveup']
 export const CONFIRM_SECONDS = 10;
 export const MAX_GROUP = 8;
 
-export const BASE_RADIUS = 210; // 3 h 30
-export const RADIUS_STEP = 30; // +30 min every round
+export const BASE_RADIUS = 210; // 3 h 30 from Tokyo
+export const LATER_RADIUS = 270; // 4 h 30 from every hiding spot after the first find
 export const GIVEUP_PENALTY = 60;
 export const EMOTES = ['Getting warmer?', 'Nice try', 'Tick tock', 'So close', 'Good luck', 'Well played'];
 
-export const radiusFor = (round: number) => BASE_RADIUS + RADIUS_STEP * (round - 1);
+export const radiusFor = (round: number) => (round <= 1 ? BASE_RADIUS : LATER_RADIUS);
 
 export function roomCode(): string {
   const A = 'ABCDEFGHJKMNPQRSTUVWXYZ23456789';
@@ -121,7 +122,8 @@ export function maskGame(g: GameState): GameState {
     hide: -1,
     // the private key names the hiding station
     seedKey: g.seedKey.split(':').slice(0, 2).join(':'),
-    hand: g.hand.map(() => 'bonus5'),
+    hand: g.hand.map(() => 'bonus15'),
+    picks: g.picks?.map((p) => p.map(() => 'bonus15')),
     deck: [],
     discard: [],
     vetoArmed: false,
@@ -205,7 +207,7 @@ export function keptHand(hand: CardKind[]): CardKind[] {
 }
 
 export function bonusOf(g: GameState): number {
-  return keptHand(g.hand).reduce((s, c) => s + (CARD_INFO[c].type === 'bonus' ? CARD_INFO[c].minutes ?? 0 : 0), 0);
+  return (g.qBonus ?? 0) + keptHand(g.hand).reduce((s, c) => s + (CARD_INFO[c].type === 'bonus' ? CARD_INFO[c].minutes ?? 0 : 0), 0);
 }
 
 /** the round is over: record the hider's time and hand the next hide to the other player */

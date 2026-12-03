@@ -2,7 +2,7 @@ import { useEffect, useMemo, useRef, useState } from 'react';
 import { CARD_INFO, SEEKER_INFO, type CardKind, type SeekerKind } from '../engine/cards';
 import { fmtKm, fmtTime, stDist, type Station } from '../engine/data';
 import {
-  ask, askContext, askPhoto, availability, bonusMinutes, dailyNumber, finalTime, giveUp, letterQuestions, photoUsed, playPower, playSplit, preview, questionCost,
+  ask, askContext, askPhoto, availability, bonusMinutes, cardBonus, dailyNumber, finalTime, giveUp, letterQuestions, photoUsed, playPower, playSplit, preview, questionCost,
   ride, rideMinutes, splitPlan, thermoUsed, windowSweep, ENDGAME_AT, PHOTO_COST, PHOTO_INFO, PHOTO_KINDS, POWER_UNLOCK,
   type Engine, type GameState, type LogEntry, type Photo, type PhotoKind,
 } from '../engine/game';
@@ -11,6 +11,9 @@ import { CATEGORIES, THERMO_USES, buildQuestions, categoryLocked, type Category,
 import { journeyTo, shortestTree } from '../engine/routing';
 import { saveDaily, saveGame, streak } from '../storage';
 import Icon from './Icon';
+import { useCardPops } from './CardPop';
+import { useTutorial } from './Tutorial';
+import { myColor } from './Colors';
 import MapView, { type Circle, type Preview, type RideAnim } from './MapView';
 import { useMapNotes, type NoteShare } from './Notes';
 
@@ -36,6 +39,8 @@ export interface Remote {
   onEmote?: (text: string) => void;
   /** group play: map notes shared with the other seekers */
   notes?: NoteShare;
+  /** the colour this player chose for their dot */
+  color?: string;
 }
 
 interface Props {
@@ -66,7 +71,7 @@ interface Answer { title: string; a: string; cls: 'yes' | 'no' | 'veto' | 'photo
 
 const CAT_ICON: Record<Category, string> = { radar: 'radar', thermo: 'thermo', matching: 'match', measuring: 'measure', transit: 'train', photo: 'camera', name: 'kanji', endgame: 'target' };
 const PHOTO_ICON: Record<PhotoKind, string> = { area: 'image', station: 'eye', statue: 'statue', mountain: 'mountain', shrine: 'torii', castle: 'castle', bridge: 'bridge' };
-export const HIDER_ICON: Record<CardKind, string> = { bonus5: 'bonus', bonus10: 'bonus', bonus20: 'bonus', cancelled: 'cancelled', signal: 'signal', amnesia: 'amnesia', veto: 'veto' };
+export const HIDER_ICON: Record<CardKind, string> = { bonus15: 'bonus', bonus30: 'bonus', bonus60: 'bonus', bonus5: 'bonus', bonus10: 'bonus', bonus20: 'bonus', cancelled: 'cancelled', signal: 'signal', amnesia: 'amnesia', veto: 'veto' };
 
 // "seen" flags for first-time explanations; storage may be unavailable
 function seen(k: string): boolean {
@@ -220,6 +225,11 @@ export default function Game({ engine: E, initial, slot, onExit, onNewPractice, 
     }).sort((a, b) => b.n - a.n || tree.time[a.id] - tree.time[b.id]);
   }, [g, E, tree, ended]);
 
+  const tut = useTutorial('seeker');
+  const youColor = useMemo(() => remote?.color ?? myColor(), [remote?.color]);
+  // every power, curse, block or veto pops up as a card in the middle of the screen
+  const pops = useCardPops(g.log, g.seedKey, { seeker: remote?.notes ? 'Your team' : 'You', hider: remote ? remote.opponent : 'The hider' }, (l) => (l.t === 'power' ? powerMessage(l) : undefined));
+
   // ---------------------------------------------------------------- first-time explanations
   const queueExplain = (items: Explain[]) => {
     const fresh = items.filter((x) => !seen(`${x.kind}:${x.card}`));
@@ -262,7 +272,6 @@ export default function Game({ engine: E, initial, slot, onExit, onNewPractice, 
         });
       } else if (l.t === 'veto') {
         setAnswer({ title: l.text, a: 'Vetoed', cls: 'veto', sub: `The hider refuses to answer. You pay ${l.cost} min and can ask this again after 3 questions.`, rewards: [], lost: 0 });
-        explainItems.push({ kind: 'hider', card: 'veto' });
       } else if (l.t === 'photo') {
         if (l.photo) {
           setAnswer({
@@ -279,12 +288,6 @@ export default function Game({ engine: E, initial, slot, onExit, onNewPractice, 
       } else if (l.t === 'reward') {
         setAnswer((a) => (a ? { ...a, rewards: l.cards, lost: l.lost } : a));
         for (const c of l.cards) explainItems.push({ kind: 'power', card: c });
-      } else if (l.t === 'curse') {
-        toastMsg = { text: `The hider plays ${CARD_INFO[l.card].name}!` };
-        explainItems.push({ kind: 'hider', card: l.card });
-      } else if (l.t === 'blocked') {
-        toastMsg = { text: `Your Shield blocked ${CARD_INFO[l.card].name}!`, good: true };
-        explainItems.push({ kind: 'hider', card: l.card, blocked: true });
       } else if (l.t === 'shift' && remote) {
         toastMsg = { text: `Another hour gone: ${remote.opponent} draws a card.` };
       } else if (l.t === 'ride') {
@@ -306,7 +309,6 @@ export default function Game({ engine: E, initial, slot, onExit, onNewPractice, 
         }
       } else if (l.t === 'power') {
         setPowerSel(null);
-        toastMsg = { text: powerMessage(l), good: true };
       } else if (l.t === 'split') {
         setSplitSel(false);
         setFinalSub('window');
@@ -427,6 +429,7 @@ export default function Game({ engine: E, initial, slot, onExit, onNewPractice, 
   return (
     <div className={'game' + (g.endgame && !ended ? ' endgame' : '')}>
       <MapView
+        youColor={youColor}
         data={E.data} candidates={candSet} here={g.here} selected={dest} reveal={ended ? g.hide : null}
         route={journey?.path ?? null} circles={circles} onSelect={select} focus={focus} preview={mapPreview} anim={anim} {...notes.mapProps}
       />
@@ -459,7 +462,7 @@ export default function Game({ engine: E, initial, slot, onExit, onNewPractice, 
         <span><i style={{ background: '#0c0a08' }} />Still possible</span>
         <span><i style={{ background: '#d3d3d3' }} />Ruled out</span>
         <span><i style={{ background: '#e4f222', boxShadow: '0 0 0 1px #0c0a08' }} />Targeted</span>
-        <span><i style={{ background: '#e4f222', boxShadow: '0 0 0 2px #0c0a08' }} />You</span>
+        <span><i style={{ background: youColor, boxShadow: '0 0 0 2px #0c0a08' }} />You</span>
       </div>
         {notes.button}
       </div>
@@ -518,7 +521,7 @@ export default function Game({ engine: E, initial, slot, onExit, onNewPractice, 
                   <button className="btn primary" disabled={!!why} onClick={() => doAsk(selQ)}>
                     <Icon name="ask" size={18} />{cost ? `Ask · +${cost} min` : 'Ask · free'}
                   </button>
-                  <span className="small muted">The hider then draws {selQ.draws} card{selQ.draws > 1 ? 's' : ''}.</span>
+                  <span className="small muted">Adds a {selQ.draws * 5} min time bonus at the end. The hider draws {selQ.draws} card{selQ.draws > 1 ? 's and keeps one' : ''}.</span>
                 </div>
               </>
             );
@@ -541,7 +544,7 @@ export default function Game({ engine: E, initial, slot, onExit, onNewPractice, 
             <button className="btn primary" disabled={ended || photoBusy || busy || photoUsed(g, photoSel)} onClick={() => doPhoto(photoSel)}>
               <Icon name="camera" size={18} />{g.effects.freeAsk ? 'Ask · free' : `Ask · +${PHOTO_COST} min`}
             </button>
-            <span className="small muted">The hider then draws 1 card. Free if no photo exists.</span>
+            <span className="small muted">Adds a 5 min time bonus at the end; the hider draws 1 card. Free if no photo exists.</span>
           </div>
         </section>
       )}
@@ -826,7 +829,10 @@ export default function Game({ engine: E, initial, slot, onExit, onNewPractice, 
 
           {tab === 'log' && (
             <div className="logscroll">
-              {!ended && <button className="btn ghost" style={{ minHeight: 36, padding: '6px 12px', marginBottom: 8 }} onClick={doGiveUp}><Icon name="flag" size={16} />Give up</button>}
+              <div className="row" style={{ marginBottom: 8, gap: 6 }}>
+                {!ended && <button className="btn ghost" style={{ minHeight: 36, padding: '6px 12px' }} onClick={doGiveUp}><Icon name="flag" size={16} />Give up</button>}
+                {!ended && !tut.open && <button className="btn ghost" style={{ minHeight: 36, padding: '6px 12px' }} onClick={tut.show}><Icon name="info" size={16} />Show tutorial</button>}
+              </div>
               {remote?.onEmote && (
                 <div className="row" style={{ marginBottom: 8, gap: 6 }}>
                   {(remote.emotes ?? []).map((t) => <button key={t} className="btn sm" onClick={() => remote.onEmote!(t)}>{t}</button>)}
@@ -859,7 +865,9 @@ export default function Game({ engine: E, initial, slot, onExit, onNewPractice, 
         </div>
       )}
       {finalIntro && !showEnd && <FinalIntro left={g.candidates.length} onClose={() => { setFinalIntro(false); setAnswer(null); fitCandidates(); }} />}
-      {explain.length > 0 && !showEnd && !finalIntro && <ExplainModal x={explain[0]} onClose={closeExplain} />}
+      {!ended && !showEnd && tut.ui}
+      {pops.ui}
+      {explain.length > 0 && !showEnd && !finalIntro && !pops.open && <ExplainModal x={explain[0]} onClose={closeExplain} />}
       {showEnd && ended && (
         <EndCard g={g} e={E} bonus={bonus} onClose={() => setShowEnd(false)} onExit={onExit} onNewPractice={onNewPractice} />
       )}
@@ -907,7 +915,7 @@ function ExplainModal({ x, onClose }: { x: Explain; onClose: () => void }) {
         <div className="body">
           <p><b>What it does:</b> {info.text}</p>
           {hider && x.blocked && <p>Your <b>Shield</b> stopped it, so it has no effect this time.</p>}
-          {hider && !x.blocked && x.card !== 'veto' && <p>After every answer the hider draws cards. Curses slow you down; you can clear them with the <b>Clear Signal</b> power or block the next one with a <b>Shield</b>.</p>}
+          {hider && !x.blocked && x.card !== 'veto' && <p>After every answer the hider draws cards and keeps one. Curses slow you down; you can clear them with the <b>Clear Signal</b> power or block the next one with a <b>Shield</b>.</p>}
           {hider && x.card === 'veto' && <p>The hider vetoes questions that would give too much away. Try a question that splits the map less sharply, or come back to it later.</p>}
           {!hider && <p>You earned it with a question that ruled out a big share of the stations still possible (powers can be earned below {POWER_UNLOCK} stations). Find it in the <b>Powers</b> tab and use it whenever you like.</p>}
           <p className="small">This explanation only appears the first time.</p>
@@ -965,7 +973,7 @@ function EndCard({ g, e, bonus, onClose, onExit, onNewPractice }: { g: GameState
           <h3 id="end-title" className="display" style={{ fontWeight: 400, fontSize: 24, margin: '8px 0 0' }}>{found ? 'Found them!' : 'The hider got away'}</h3>
           {found && <div className="big">{fmtTime(finalTime(g))}</div>}
           <div className="small muted">
-            {found ? `${fmtTime(g.time)} game time${bonus ? ` + ${bonus} min time bonus in the hider's hand` : ''}` : `${fmtTime(g.time)} played`}
+            {found ? `${fmtTime(g.time)} game time${bonus ? ` + ${bonus} min time bonus (${g.qBonus ?? 0} from questions${cardBonus(g) ? `, ${cardBonus(g)} from the hider's cards` : ''})` : ''}` : `${fmtTime(g.time)} played`}
           </div>
         </div>
         <div className="body">

@@ -32,6 +32,10 @@ interface Props {
   placing?: boolean;
   onPlace?: (lat: number, lon: number) => void;
   onNote?: (id: string) => void;
+  /** the player's colour: the "you are here" dot and the moving train */
+  youColor?: string;
+  /** the hider's colour: the ring around their hiding spot */
+  spotColor?: string;
 }
 
 export interface MapNote { id: string; lat: number; lon: number; text: string; at: number; by?: string; deleted?: boolean }
@@ -236,12 +240,23 @@ export default function MapView(p: Props) {
         m.on('mouseleave', l, () => (m.getCanvas().style.cursor = ''));
       }
       ready.current = true;
+      paintColors();
     });
     return () => {
       ready.current = false;
       m.remove();
     };
   }, []);
+
+  function paintColors() {
+    const m = map.current;
+    if (!m) return;
+    const you = latest.current.youColor ?? '#e4f222', spot = latest.current.spotColor ?? '#e4f222';
+    if (m.getLayer('st-here')) m.setPaintProperty('st-here', 'circle-color', you);
+    if (m.getLayer('anim-train')) m.setPaintProperty('anim-train', 'circle-stroke-color', you);
+    if (m.getLayer('st-reveal')) m.setPaintProperty('st-reveal', 'circle-stroke-color', spot);
+  }
+  useEffect(() => { if (ready.current) paintColors(); }, [p.youColor, p.spotColor]);  // eslint-disable-line react-hooks/exhaustive-deps
 
   useEffect(() => {
     const m = map.current;

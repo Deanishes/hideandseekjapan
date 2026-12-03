@@ -22,7 +22,7 @@ const HOW: [string, string, string][] = [
   ['ride', 'Ride', 'Tap any station and ride there. Times come from a model of the network: Shinkansen, JR, private railways, subways and trams, with waits and changes.'],
   ['camera', 'Take a picture', 'Ask the hider for a photo: the view from their station, somewhere within 20 km, or the closest statue, mountain, shrine, castle or bridge and how far it is.'],
   ['cards', 'Earn powers', 'Below 800 stations left you get a free power, and every question that rules out 25% or more of the rest earns another.'],
-  ['curse', 'The hider fights back', 'After every answer the hider draws cards: curses like Cancelled train and Amnesia, vetoes, and time bonuses added to your final time.'],
+  ['curse', 'The hider fights back', 'Every question adds a small time bonus to your final time, and the hider draws cards and keeps one: curses like Cancelled train and Amnesia, vetoes, and Added Time Bonus cards of +15, +30 or +60 min.'],
   ['target', 'Final Approach', 'At 30 stations left, rides rule out every station you pass, first-letter questions unlock and you get one free Split. Powers are locked from then on.'],
   ['flag', 'Find them', 'Arrive at the hiding station to win. Your score is the game time used: lower is better.'],
 ];
