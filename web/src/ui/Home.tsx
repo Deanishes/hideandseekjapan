@@ -255,8 +255,8 @@ export default function Home(p: HomeProps) {
         <section className="hx-c-more" aria-label="Other ways to play">
           <article className="ticket dark">
             <div className="t-body">
-              <h2 className="t-title">1v1 online</h2>
-              <p>Hide from a friend within 3 h 30 of Tokyo, then swap. The reach grows by 30 min every round.</p>
+              <h2 className="t-title">Multiplayer Mode</h2>
+              <p>Hide from your friend(s) starting from Tokyo, and taking it in turns to hide from the found locations.</p>
             </div>
             <div className="t-stub"><button className="btn primary" onClick={p.onVersus}>Open a room</button></div>
           </article>

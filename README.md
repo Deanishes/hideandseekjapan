@@ -7,7 +7,7 @@ is the game time used.
 
 * **Daily hunt**: the same hider for everyone, keyed to the Japan date, with an archive of earlier days.
 * **Practice**: random start and hiding spot (easy / medium / hard).
-* **1v1 online**: hide from a friend and swap, relayed through public MQTT brokers.
+* **Multiplayer**: 1v1, or group play (up to 8) where the seekers are one team and confirm each other's moves; players take turns hiding from the spot just found. Relayed through public MQTT brokers.
 
 Inspired by the Hide and Seek format of Jet Lag: The Game. Made by Dean from Australia,
 built with Claude Code.

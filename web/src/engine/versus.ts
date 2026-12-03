@@ -1,7 +1,9 @@
-// Online 1v1: one player hides at a station within reach of the start, the other seeks. Then they swap.
+// Multiplayer: one player hides at a station within reach of the start, everyone else seeks.
+// 1v1: the two players swap each round. Group play: the seekers are one team, every action one of
+// them takes is confirmed by the others (10 s, then it goes ahead), and the hider rotates.
 // The hider's device is the referee: it alone knows the hiding spot, answers every question and
 // publishes a masked copy of the game for the seeker.
-import { CARD_INFO } from './cards';
+import { CARD_INFO, HAND_LIMIT, cardValue, type CardKind } from './cards';
 import {
   ask, availability, askContext, endShift, giveUp, letterQuestions, newVersusGame, playPower, playSplit, ride,
   tokyoStation, type Engine, type GameState, type PhotoKind,
@@ -13,6 +15,10 @@ export interface Player { id: string; name: string }
 export interface RoundResult { round: number; hider: number; time: number; bonus: number; spot: number; found: boolean }
 
 export type Phase = 'lobby' | 'pick' | 'seek' | 'roundEnd' | 'done';
+export type MatchMode = 'duel' | 'group';
+
+/** a seeker's choice waiting for the rest of the team */
+export interface Proposal { id: string; by: string; act: Act; label: string; votes: Record<string, boolean> }
 
 export interface Match {
   v: 1;
@@ -34,17 +40,32 @@ export interface Match {
   results: RoundResult[];
   /** ids of seeker actions already applied */
   done: string[];
+  /** 'duel' when missing (older rooms) */
+  mode?: MatchMode;
+  /** group play: how many times each player hides (rounds = each × players) */
+  each?: number;
+  proposal?: Proposal | null;
+  /** a short message for everyone (or one player) */
+  note?: { id: string; text: string; to?: string } | null;
 }
+
+type SeekerMove =
+  | { type: 'ask'; key: string }
+  | { type: 'ride'; to: number }
+  | { type: 'power'; index: number }
+  | { type: 'split' }
+  | { type: 'photo'; kind: PhotoKind }
+  | { type: 'giveup' };
 
 export type Act =
   | { id: string; from: string; type: 'join'; name: string }
-  | { id: string; from: string; type: 'ask'; key: string }
-  | { id: string; from: string; type: 'ride'; to: number }
-  | { id: string; from: string; type: 'power'; index: number }
-  | { id: string; from: string; type: 'split' }
-  | { id: string; from: string; type: 'photo'; kind: PhotoKind }
-  | { id: string; from: string; type: 'giveup' }
+  | ({ id: string; from: string; label?: string } & SeekerMove)
+  | { id: string; from: string; type: 'vote'; pid: string; yes: boolean }
   | { id: string; from: string; type: 'emote'; text: string };
+
+export const SEEKER_MOVES = ['ask', 'ride', 'power', 'split', 'photo', 'giveup'];
+export const CONFIRM_SECONDS = 10;
+export const MAX_GROUP = 8;
 
 export const BASE_RADIUS = 210; // 3 h 30
 export const RADIUS_STEP = 30; // +30 min every round
@@ -60,11 +81,23 @@ export function roomCode(): string {
   return s;
 }
 
-export function newMatch(e: Engine, code: string, host: Player, rounds: number): Match {
+export function newMatch(e: Engine, code: string, host: Player, rounds: number, mode: MatchMode = 'duel'): Match {
   return {
     v: 1, code, rev: 1, by: host.id, phase: 'lobby', players: [host], rounds, round: 1, hider: 0,
     start: tokyoStation(e.data), radius: radiusFor(1), game: null, results: [], done: [],
+    mode, each: mode === 'group' ? rounds : undefined, proposal: null, note: null,
   };
+}
+
+export const isGroup = (m: Match) => m.mode === 'group';
+
+/** indices of everyone seeking this round */
+export const seekersOf = (m: Match) => m.players.map((_, i) => i).filter((i) => i !== m.hider);
+
+/** how the hider sees the seekers: one name, a couple of names, or "the seekers" */
+export function seekerLabel(m: Match): string {
+  const n = seekersOf(m).map((i) => m.players[i].name);
+  return n.length === 1 ? n[0] : n.length <= 3 ? n.join(' & ') : 'The seekers';
 }
 
 /** who may publish the shared state right now */
@@ -72,7 +105,8 @@ export function writerOf(m: Match): string {
   return m.phase === 'lobby' ? m.players[0].id : m.players[m.hider]?.id;
 }
 
-export const seekerOf = (m: Match) => (m.hider === 0 ? 1 : 0);
+/** the next player to hide */
+export const seekerOf = (m: Match) => (m.hider + 1) % m.players.length;
 
 export function bump(m: Match, by: string): Match {
   return { ...m, rev: m.rev + 1, by };
@@ -91,8 +125,25 @@ export function maskGame(g: GameState): GameState {
 }
 
 export function joinMatch(m: Match, p: Player): Match | null {
-  if (m.phase !== 'lobby' || m.players.length >= 2 || m.players.some((x) => x.id === p.id)) return null;
-  return { ...m, players: [...m.players, p], phase: 'pick', hider: 0, round: 1, start: m.start, radius: radiusFor(1) };
+  const cap = isGroup(m) ? MAX_GROUP : 2;
+  if (m.phase !== 'lobby' || m.players.length >= cap || m.players.some((x) => x.id === p.id)) return null;
+  const players = [...m.players, p];
+  // 1v1 starts as soon as the second player is in; a group waits for the host
+  if (isGroup(m)) return { ...m, players };
+  return { ...m, players, phase: 'pick', hider: 0, round: 1, start: m.start, radius: radiusFor(1) };
+}
+
+/** group play: the host starts once everyone is in */
+export function startGroup(m: Match): Match | null {
+  if (!isGroup(m) || m.phase !== 'lobby' || m.players.length < 2) return null;
+  return { ...m, phase: 'pick', hider: 0, round: 1, rounds: (m.each ?? 1) * m.players.length, radius: radiusFor(1) };
+}
+
+/** the leader(s) on total hiding time; more than one means a draw */
+export function leaders(m: Match): number[] {
+  const t = totals(m);
+  const best = Math.max(...t);
+  return t.map((x, i) => (x === best ? i : -1)).filter((i) => i >= 0);
 }
 
 /** the hider picked a station: start the round */
@@ -138,8 +189,19 @@ export function hourlyDraws(g: GameState): GameState {
   return n;
 }
 
+/** a hand over the limit at the end of a round keeps only its most valuable cards */
+export function keptHand(hand: CardKind[]): CardKind[] {
+  const h = [...hand];
+  while (h.length > HAND_LIMIT) {
+    let worst = 0;
+    for (let i = 1; i < h.length; i++) if (cardValue(h[i]) < cardValue(h[worst])) worst = i;
+    h.splice(worst, 1);
+  }
+  return h;
+}
+
 export function bonusOf(g: GameState): number {
-  return g.hand.reduce((s, c) => s + (CARD_INFO[c].type === 'bonus' ? CARD_INFO[c].minutes ?? 0 : 0), 0);
+  return keptHand(g.hand).reduce((s, c) => s + (CARD_INFO[c].type === 'bonus' ? CARD_INFO[c].minutes ?? 0 : 0), 0);
 }
 
 /** the round is over: record the hider's time and hand the next hide to the other player */
@@ -149,14 +211,14 @@ export function finishRound(m: Match, g: GameState): Match {
   const bonus = bonusOf(g);
   const res: RoundResult = { round: m.round, hider: m.hider, time, bonus, spot: g.hide, found };
   const last = m.round >= m.rounds;
-  return { ...m, phase: last ? 'done' : 'roundEnd', game: g, results: [...m.results, res], hider: seekerOf(m) };
+  return { ...m, phase: last ? 'done' : 'roundEnd', game: g, results: [...m.results, res], hider: seekerOf(m), proposal: null };
 }
 
 /** the next hider starts the next round from the last hiding spot */
 export function nextRound(m: Match): Match {
   const last = m.results[m.results.length - 1];
   const round = m.round + 1;
-  return { ...m, phase: 'pick', round, start: last.spot, radius: radiusFor(round), game: null, done: [] };
+  return { ...m, phase: 'pick', round, start: last.spot, radius: radiusFor(round), game: null, done: [], proposal: null };
 }
 
 export function totals(m: Match): number[] {

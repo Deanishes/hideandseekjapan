@@ -218,6 +218,14 @@ export function hiderPlay(g0: GameState, index: number, cat?: Category): { state
   return { state: g, message: `${info.name} played.`, ok: true };
 }
 
+/** multiplayer: the hider throws a card away (used when their hand is over the limit) */
+export function hiderDiscard(g0: GameState, index: number): GameState {
+  if (!g0.hand[index]) return g0;
+  const g: GameState = structuredClone(g0);
+  g.discard.push(...g.hand.splice(index, 1));
+  return g;
+}
+
 /** upgrade a saved game from an older version */
 export function migrate(g: GameState | (Omit<GameState, 'v'> & { v: number })): GameState {
   const x = g as GameState;
@@ -344,7 +352,8 @@ function drawCards(g: GameState, n: number, rng: Rng, out: LogEntry[]) {
     }
     g.hand.push(c);
   }
-  while (g.hand.length > HAND_LIMIT) {
+  // a human hider chooses what to use or discard when over the limit (see hiderDiscard)
+  while (g.mode !== 'versus' && g.hand.length > HAND_LIMIT) {
     let worst = 0;
     const val = (k: CardKind) => (g.mode === 'versus' && CARD_INFO[k].type === 'curse' ? 2.5 : cardValue(k));
     for (let i = 1; i < g.hand.length; i++) if (val(g.hand[i]) < val(g.hand[worst])) worst = i;

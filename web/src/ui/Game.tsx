@@ -27,6 +27,8 @@ export interface Remote {
   state: GameState;
   send: (a: SeekerAction) => void;
   pending: boolean;
+  /** what to show while an action is pending (group play: the team is confirming) */
+  pendingText?: string;
   opponent: string;
   /** extra HUD/log content from the 1v1 screen */
   emotes?: string[];
@@ -453,7 +455,7 @@ export default function Game({ engine: E, initial, slot, onExit, onNewPractice, 
         <span><i style={{ background: '#e4f222', boxShadow: '0 0 0 1px #0c0a08' }} />Targeted</span>
         <span><i style={{ background: '#e4f222', boxShadow: '0 0 0 2px #0c0a08' }} />You</span>
       </div>
-      {busy && <div className="toast" role="status">Waiting for {remote?.opponent}’s answer…</div>}
+      {busy && <div className="toast" role="status">{remote?.pendingText ?? `Waiting for ${remote?.opponent}’s answer…`}</div>}
       {photoBusy && <div className="toast" role="status">The hider is taking a picture…</div>}
       {!busy && !photoBusy && toast && <div className={'toast' + (toast.good ? ' good' : '')} role="status">{toast.text}</div>}
 
