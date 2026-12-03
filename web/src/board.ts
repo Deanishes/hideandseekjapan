@@ -56,6 +56,14 @@ export function cleanEntry(raw: unknown, topicId: string, perfect: number): Boar
   };
 }
 
+/** the time of a removal marker ({ id, gone: true, at }) for this topic, or null if it is not one */
+export function removedAt(raw: unknown, topicId: string): number | null {
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return null;
+  const r = raw as Record<string, unknown>;
+  if (r.gone !== true || r.id !== topicId || !ID_RE.test(topicId)) return null;
+  return int(r.at, 0, 4e12);
+}
+
 /** best first: lower time, then earlier post */
 export function ranked(entries: BoardEntry[]): BoardEntry[] {
   return [...entries].sort((a, b) => a.final - b.final || a.at - b.at || (a.id < b.id ? -1 : 1));
@@ -73,6 +81,7 @@ export interface BoardStatus { connected: number; total: number; loading: boolea
 export class DailyBoard {
   private clients: MqttClient[] = [];
   private entries = new Map<string, BoardEntry>();
+  private removed = new Map<string, number>();
   private live = new Set<number>();
   private pending: string | null = null;
   private loading = true;
@@ -118,8 +127,18 @@ export class DailyBoard {
     if (!this.entries.has(id) && this.entries.size >= MAX_ENTRIES) return;
     let raw: unknown;
     try { raw = JSON.parse(new TextDecoder().decode(payload)); } catch { return; }
+    // a removal marker ({ id, gone: true, at }) hides the player's older posts, on every relay
+    const gone = removedAt(raw, id);
+    if (gone != null) {
+      if ((this.removed.get(id) ?? -1) >= gone) return;
+      this.removed.set(id, gone);
+      const had = this.entries.get(id);
+      if (had && had.at <= gone) { this.entries.delete(id); this.emit(); }
+      return;
+    }
     const e = cleanEntry(raw, id, this.perfect);
     if (!e) return;
+    if ((this.removed.get(id) ?? -1) >= e.at) return;
     // one entry per player: the latest post wins (it may have come through several relays)
     const cur = this.entries.get(id);
     if (cur && cur.at >= e.at) return;

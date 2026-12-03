@@ -153,3 +153,11 @@
 .t-persona .muted { color: var(--ash); }
 @media (max-width: 640px) { .t-persona .t-clue { display: block; } }
 @media (max-width: 640px) { .t-persona .t-dot { display: none; } }
+
+/* today's leaderboard from the home page */
+.modal.home-board h3 { font-size: 28px; margin: 0; }
+.home-board .hb-head { display: flex; align-items: center; justify-content: space-between; gap: 12px; margin-bottom: 8px; }
+.modal.home-board .body p.hb-locked { color: var(--ink); font-size: 17px; margin: 8px 0 18px; }
+.home-board .lb { margin: 0; padding: 0; border: 0; }
+.home-board .lb-head h4 { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); }
+.home-board .lb-head { justify-content: flex-start; }

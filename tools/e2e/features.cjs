@@ -43,6 +43,8 @@ function publishRetained(entries) {
     ['p_junk003', '{not json'],
     ['p_junk004', JSON.stringify({ id: 'p_junk004', name: '‮evil<b>name</b> that goes on and on and on', color: 'url(x)', final: 3000, asks: 9, rides: 4, at: 6 })],
   ];
+  // and an owner's removal marker: Cat's post is hidden
+  others.push(['p_other03', JSON.stringify({ id: 'p_other03', gone: true, at: 10 })]);
   await publishRetained([['p_tester1', ''], ...others.map(([id]) => [id, '']), ...others]);
 
   for (const [name, vp] of [['mob', { width: 390, height: 844 }], ['desk', { width: 1440, height: 900 }]]) {
@@ -75,6 +77,15 @@ function publishRetained(entries) {
     if (!/Today’s hider: The /.test(pl)) fail('no personality on the ticket');
     await P.locator('.ticket.main').screenshot({ path: `${OUT}feat-ticket-${name}.png` });
     await P.screenshot({ path: `${OUT}feat-home-${name}.png` });
+
+    // the leaderboard on the home page is locked until today's game is over
+    await P.getByRole('button', { name: /^Leaderboard$/ }).click();
+    const locked = await P.locator('.home-board').innerText();
+    if (!/Complete today’s game to see today’s leaderboard/.test(locked) || (await P.locator('.lb-list').count())) fail('home leaderboard not locked');
+    await P.waitForTimeout(500);
+    await P.screenshot({ path: `${OUT}feat-home-locked-${name}.png` });
+    await P.getByRole('button', { name: /^OK$/ }).click();
+    if (await P.locator('.home-board').count()) fail('locked pop-up did not close');
 
     // play today's game
     await P.getByRole('button', { name: /Today’s Game/ }).click();
@@ -154,6 +165,7 @@ function publishRetained(entries) {
     if (!rows.some((r) => /Tester \(you\)/.test(r))) fail('own entry missing');
     if (!rows.some((r) => /evil<b>name/.test(r))) fail('long name entry missing (should be cleaned, not dropped)');
     if (rows.some((r) => /‮/.test(r))) fail('bidi override not stripped');
+    if (rows.some((r) => /Cat/.test(r))) fail('removed entry shown');
     if (!/You beat \d+%/.test(pct)) fail('no percentage');
     await P.locator('.lb').scrollIntoViewIfNeeded();
     await P.screenshot({ path: `${OUT}feat-board-${name}.png` });
@@ -163,6 +175,16 @@ function publishRetained(entries) {
     await P.getByRole('button', { name: /^Home$/ }).click();
     await P.locator('.ticket.main').waitFor();
     if (await P.getByText(/stamp/i).count()) fail('stamp book still on the home page');
+    // now the home leaderboard opens the board
+    await P.getByRole('button', { name: /^Leaderboard$/ }).click();
+    await P.locator('.home-board .lb-list li').first().waitFor({ timeout: 15000 });
+    await P.waitForTimeout(2000);
+    const homeRows = await P.locator('.home-board .lb-list li').allInnerTexts();
+    console.log(name, 'home board:', homeRows.map((r) => r.replace(/\s+/g, ' ')));
+    if (!homeRows.some((r) => /Tester \(you\)/.test(r))) fail('home board misses own entry');
+    await P.screenshot({ path: `${OUT}feat-home-board-${name}.png` });
+    await P.keyboard.press('Escape');
+    if (await P.locator('.home-board').count()) fail('home board did not close');
     const ov = await P.evaluate(() => document.documentElement.scrollWidth > innerWidth);
     if (ov) fail('home overflows');
     await P.screenshot({ path: `${OUT}feat-home-after-${name}.png`, fullPage: true });

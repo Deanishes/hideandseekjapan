@@ -7,8 +7,8 @@ import Icon from './Icon';
 
 interface Mine { final: number; asks: number; rides: number }
 
-export default function TodaysBoard({ date, perfect, mine, isToday }: { date: string; perfect: number; mine: Mine | null; isToday: boolean }) {
-  const [open, setOpen] = useState(false);
+export default function TodaysBoard({ date, perfect, mine, isToday, startOpen = false }: { date: string; perfect: number; mine: Mine | null; isToday: boolean; startOpen?: boolean }) {
+  const [open, setOpen] = useState(startOpen);
   const [entries, setEntries] = useState<BoardEntry[]>([]);
   const [st, setSt] = useState<BoardStatus>({ connected: 0, total: 0, loading: true });
   const [me, setMe] = useState(localPlayer);

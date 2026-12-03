@@ -1,10 +1,11 @@
 // Home: the daily hunt as a train ticket from Tokyo to a secret destination.
 import { useEffect, useRef, useState, type ReactNode } from 'react';
 import { fmtTime } from '../engine/data';
-import { archiveDates, dailyNumber, type Medal, type Difficulty, type Engine, type GameState } from '../engine/game';
+import { archiveDates, dailyNumber, newGame, perfectTime, type Medal, type Difficulty, type Engine, type GameState } from '../engine/game';
 import { dailyResults, loadGame, streak } from '../storage';
 import Icon from './Icon';
 import { MedalBadge } from './Game';
+import TodaysBoard from './Board';
 import { useSettings } from './Settings';
 import { PERSONAS, PERSONA_EPOCH, dailyPersona } from '../engine/persona';
 import '../home.css';
@@ -254,11 +255,38 @@ function useTilt<T extends HTMLElement>() {
   return ref;
 }
 
+/** today's board from the home page: only once today's game is over, so it can't give anything away */
+function HomeBoard({ engine, today, onClose }: { engine: Engine; today: string; onClose: () => void }) {
+  const r = dailyResults()[today];
+  useEffect(() => {
+    const k = (ev: KeyboardEvent) => ev.key === 'Escape' && onClose();
+    addEventListener('keydown', k);
+    return () => removeEventListener('keydown', k);
+  }, [onClose]);
+  const perfect = r?.perfect ?? (r ? perfectTime(engine, newGame(engine.data, 'daily', 'medium', 'daily:' + today)) : 0);
+  return (
+    <div className="overlay" role="dialog" aria-modal="true" aria-labelledby="hb-title" onClick={onClose}>
+      <div className="modal home-board" onClick={(ev) => ev.stopPropagation()}>
+        <div className="body">
+          <div className="hb-head">
+            <h3 id="hb-title">{r ? 'Today’s leaderboard' : 'Not yet'}</h3>
+            <button className="btn ghost sm" onClick={onClose} aria-label="Close"><Icon name="close" size={18} /></button>
+          </div>
+          {r
+            ? <TodaysBoard date={today} perfect={perfect} isToday startOpen mine={r.found ? { final: r.final, asks: r.asks, rides: r.rides } : null} />
+            : <><p className="hb-locked">Complete today’s game to see today’s leaderboard.</p><button className="btn primary block" onClick={onClose}>OK</button></>}
+        </div>
+      </div>
+    </div>
+  );
+}
+
 export default function Home(p: HomeProps) {
   const h = useHome(p);
   const [all, setAll] = useState(false);
   const [info, setInfo] = useState(false);
   const [fb, setFb] = useState(false);
+  const [lb, setLb] = useState(false);
   const tilt = useTilt<HTMLElement>();
   const ts = h.todayStatus;
   const past = all ? h.past : h.past.slice(0, ARCHIVE_SHOWN);
@@ -268,6 +296,7 @@ export default function Home(p: HomeProps) {
         <Top st={h.st} onInfo={() => setInfo(true)} onFeedback={() => setFb(true)} />
         <Feedback open={fb} onClose={() => setFb(false)} />
         <Info open={info} onClose={() => setInfo(false)} n={h.n} />
+        {lb && <HomeBoard engine={p.engine} today={p.today} onClose={() => setLb(false)} />}
         <section className="hx-c-hero" aria-labelledby="hx-c-title">
           <div className="hx-c-copy">
             <h1 id="hx-c-title">It&rsquo;s time to seek, your ticket starts in Tokyo</h1>
@@ -298,8 +327,8 @@ export default function Home(p: HomeProps) {
             </div>
             <div className="t-stub">
               {ts.kind === 'done'
-                ? <><span className="punch" aria-hidden="true" />{ts.medal && <MedalBadge medal={ts.medal} small />}<span className="t-used">{ts.short}</span><button className="btn" onClick={() => p.onDaily(p.today)}>See map</button></>
-                : <><span className="t-stub-no">#{h.no}</span><button className="btn primary" onClick={() => p.onDaily(p.today)}>{ts.kind === 'play' ? `Resume · ${ts.short}` : 'Today’s Game'}</button></>}
+                ? <><span className="punch" aria-hidden="true" />{ts.medal && <MedalBadge medal={ts.medal} small />}<span className="t-used">{ts.short}</span><button className="btn" onClick={() => p.onDaily(p.today)}>See map</button><button className="btn" onClick={() => setLb(true)}><Icon name="users" size={18} />Leaderboard</button></>
+                : <><span className="t-stub-no">#{h.no}</span><button className="btn primary" onClick={() => p.onDaily(p.today)}>{ts.kind === 'play' ? `Resume · ${ts.short}` : 'Today’s Game'}</button><button className="btn" onClick={() => setLb(true)}><Icon name="users" size={18} />Leaderboard</button></>}
             </div>
           </article>
         </section>

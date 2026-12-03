@@ -5,7 +5,7 @@ import { majorAirportsOnly, type GameData, type Station } from '../data';
 import { buildNetwork } from '../routing';
 import { newGame, ask, buildQuestions, askContext, shortestTree, perfectTime, finalTime, type Engine } from '../game';
 import { PERSONAS, PERSONA_EPOCH, PERSONA_IDS, PERSONA_MIN, dailyPersona, personaPool, practicePersona } from '../persona';
-import { beatPercent, cleanEntry, cleanName, ranked, MAX_FINAL, NAME_MAX } from '../../board';
+import { beatPercent, cleanEntry, cleanName, ranked, removedAt, MAX_FINAL, NAME_MAX } from '../../board';
 import { marks, shareInfo, shareText } from '../../ui/share';
 
 function load(): GameData {
@@ -97,6 +97,13 @@ describe('hider personalities', () => {
 });
 
 describe('daily board', () => {
+  it('reads removal markers only for their own topic', () => {
+    expect(removedAt({ id: 'p_abcd1234', gone: true, at: 5 }, 'p_abcd1234')).toBe(5);
+    expect(removedAt({ id: 'p_abcd1234', gone: true, at: 5 }, 'p_other123')).toBeNull();
+    expect(removedAt({ id: 'p_abcd1234', gone: 'yes', at: 5 }, 'p_abcd1234')).toBeNull();
+    expect(removedAt({ id: 'p_abcd1234', name: 'A', final: 100, asks: 1, rides: 1, at: 5 }, 'p_abcd1234')).toBeNull();
+    expect(cleanEntry({ id: 'p_abcd1234', gone: true, at: 5 }, 'p_abcd1234', 50)).toBeNull();
+  });
   const ok = { id: 'p_abc123', name: 'Dean', color: '#ff6b4a', final: 300, asks: 9, rides: 5, at: 1 };
   it('accepts a good entry and recomputes the medal', () => {
     const e = cleanEntry({ ...ok, medal: 'conductor' }, 'p_abc123', 100)!;
