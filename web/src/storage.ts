@@ -32,7 +32,7 @@ export interface DailyResult {
   rides: number;
   station: string;
   /** single-player medal (found only) and the perfect time it was measured against */
-  medal?: 'gold' | 'silver' | 'bronze';
+  medal?: 'conductor' | 'gold' | 'silver' | 'bronze';
   perfect?: number;
 }
 

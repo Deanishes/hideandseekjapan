@@ -15,10 +15,10 @@
 .hx-how .chev { width: 36px; height: 36px; border-radius: 6px; background: var(--paper); border: 1px solid var(--hairline); display: grid; place-items: center; transition: transform var(--t) var(--ease); }
 .hx-how[open] .chev { transform: rotate(180deg); }
 .hx-how dl { margin: 0 0 32px; display: grid; grid-template-columns: repeat(auto-fit, minmax(300px, 1fr)); column-gap: 48px; }
-.hx-how dl > div { display: grid; grid-template-columns: 180px 1fr; gap: 16px; padding: 16px 0; border-top: 1px solid var(--hairline); }
+.hx-how dl > div { display: grid; grid-template-columns: 1fr; gap: 6px; padding: 16px 0; border-top: 1px solid var(--hairline); align-content: start; }
 .hx-how dt { display: flex; gap: 10px; align-items: flex-start; }
-.hx-how dd { margin: 0; color: var(--ash); font-size: 14px; max-width: 60ch; }
-@media (max-width: 640px) { .hx-how dl > div { grid-template-columns: 1fr; gap: 4px; } }
+.hx-how dd { margin: 0 0 0 26px; color: var(--ash); font-size: 14px; max-width: 60ch; }
+@media (max-width: 640px) { .hx-how dl > div { gap: 4px; } }
 .hx .footer { margin-top: 8px; }
 
 /* ---------- ticket hero */

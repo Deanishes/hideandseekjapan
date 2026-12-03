@@ -716,18 +716,20 @@ export function finalTime(g: GameState): number {
 }
 
 // ---------------------------------------------------------------- single-player medals
-export type Medal = 'gold' | 'silver' | 'bronze';
+export type Medal = 'conductor' | 'gold' | 'silver' | 'bronze';
 /** the perfect time: the fastest train journey from the start to the hiding spot, as if you knew where it was */
 export function perfectTime(e: Engine, g: GameState): number {
   return Math.round(shortestTree(e.net, g.start).time[g.hide]);
 }
-/** gold within +50% of the perfect time, silver within +200%, bronze beyond that (only when found) */
-export const MEDAL_LIMITS = { gold: 1.5, silver: 3 };
+/** Conductor within +75% of the perfect time, Gold within +150%, Silver within +300%, Bronze beyond that (only when found) */
+export const MEDAL_LIMITS = { conductor: 1.75, gold: 2.5, silver: 4 };
+export const MEDALS: Medal[] = ['conductor', 'gold', 'silver', 'bronze'];
 export function medalFor(final: number, perfect: number): Medal {
+  if (final <= perfect * MEDAL_LIMITS.conductor) return 'conductor';
   if (final <= perfect * MEDAL_LIMITS.gold) return 'gold';
   if (final <= perfect * MEDAL_LIMITS.silver) return 'silver';
   return 'bronze';
 }
-export const MEDAL_NAME: Record<Medal, string> = { gold: 'Gold', silver: 'Silver', bronze: 'Bronze' };
+export const MEDAL_NAME: Record<Medal, string> = { conductor: 'Conductor', gold: 'Gold', silver: 'Silver', bronze: 'Bronze' };
 
 export { buildQuestions, shortestTree, journeyTo };

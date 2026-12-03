@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { CARD_INFO, SEEKER_INFO, cardsOffered, type CardKind, type SeekerKind } from '../engine/cards';
 import { fmtKm, fmtTime, stDist, type Station } from '../engine/data';
-import { MEDAL_LIMITS, MEDAL_NAME, medalFor, perfectTime, type Medal,
+import { MEDALS, MEDAL_LIMITS, MEDAL_NAME, medalFor, perfectTime, type Medal,
   ask, askContext, askPhoto, availability, bonusMinutes, cardBonus, powerBlock, dailyNumber, finalTime, giveUp, letterQuestions, photoUsed, playPower, playSplit, preview, questionCost,
   lineRidesUsed, ride, rideMinutes, splitPlan, thermoUsed, windowSweep, ENDGAME_AT, PHOTO_COST, PHOTO_INFO, PHOTO_KINDS, POWER_UNLOCK,
   type Engine, type GameState, type LogEntry, type Photo, type PhotoKind,
@@ -459,6 +459,8 @@ export default function Game({ engine: E, initial, slot, onExit, onNewPractice, 
   const mapPreview = pv;
   const notes = useMapNotes(E, g.seedKey, remote?.notes);
   const settings = useSettings(remote?.players);
+  // once the game is over: the whole way travelled, along the tracks of every ride
+  const travelled = useMemo(() => (ended ? g.log.flatMap((l) => (l.t === 'ride' ? journeyTo(E.net, shortestTree(E.net, l.from), l.to)?.path ?? [l.from, l.to] : [])) : null), [ended, g.log.length]);  // eslint-disable-line react-hooks/exhaustive-deps
   // group play: the next tap on the map pings the team; the station you pick shows on their maps
   const team = remote?.team;
   const [pinging, setPinging] = useState(false);
@@ -495,7 +497,7 @@ export default function Game({ engine: E, initial, slot, onExit, onNewPractice, 
         youColor={youColor}
         data={E.data} candidates={candSet} here={g.here} selected={dest} reveal={ended ? g.hide : null}
         route={journey?.path ?? null} circles={circles} onSelect={select} focus={focus} preview={mapPreview} anim={anim} {...notes.mapProps} {...pingProps}
-        pings={team?.pings} teamSel={team?.sels}
+        pings={team?.pings} teamSel={team?.sels} travelled={travelled}
       />
       {notes.ui}
       {pinging && <div className="note-hint" role="status">Tap the map to ping your team</div>}
@@ -529,6 +531,7 @@ export default function Game({ engine: E, initial, slot, onExit, onNewPractice, 
         <span><i style={{ background: 'var(--smoke)' }} />Ruled out</span>
         <span><i style={{ background: '#e4f222', boxShadow: '0 0 0 1px var(--ink)' }} />Targeted</span>
         <span><i style={{ background: youColor, boxShadow: '0 0 0 2px var(--ink)' }} />You</span>
+        {travelled && travelled.length > 1 && <span><i style={{ background: youColor, borderRadius: 2, height: 4, boxShadow: '0 0 0 1.5px var(--ink)' }} />Your route</span>}
       </div>
         {notes.button}
         {team && (
@@ -1069,11 +1072,11 @@ function EndCard({ g, e, bonus, onClose, onExit, onNewPractice }: { g: GameState
           <div className="medal-scale" aria-label="Medal times for this hunt">
             <div className="micro">Perfect time {fmtTime(perfect)}: the fastest train ride from {S[g.start].en} to {hide.en}</div>
             <ul>
-              {(['gold', 'silver', 'bronze'] as const).map((m) => (
+              {MEDALS.map((m) => (
                 <li key={m} className={m + (medal === m ? ' on' : '')}>
                   <i className={'medal-dot ' + m} aria-hidden="true" />
                   <span>{MEDAL_NAME[m]}</span>
-                  <span className="muted">{m === 'gold' ? `up to ${fmtTime(Math.floor(perfect * MEDAL_LIMITS.gold))}` : m === 'silver' ? `up to ${fmtTime(Math.floor(perfect * MEDAL_LIMITS.silver))}` : `over ${fmtTime(Math.floor(perfect * MEDAL_LIMITS.silver))}`}</span>
+                  <span className="muted">{m === 'bronze' ? `over ${fmtTime(Math.floor(perfect * MEDAL_LIMITS.silver))}` : `up to ${fmtTime(Math.floor(perfect * MEDAL_LIMITS[m]))}`}</span>
                 </li>
               ))}
             </ul>
@@ -1152,7 +1155,7 @@ export function TurnClock({ turn, label }: { turn: { left: number; paused: boole
   );
 }
 
-const MEDAL_EMOJI = { gold: '🥇', silver: '🥈', bronze: '🥉' } as const;
+const MEDAL_EMOJI = { conductor: '🎫', gold: '🥇', silver: '🥈', bronze: '🥉' } as const;
 /** single player: the medal for the final time */
 export function MedalBadge({ medal, small }: { medal: Medal; small?: boolean }) {
   return <span className={'medal ' + medal + (small ? ' sm' : '')}><i className={'medal-dot ' + medal} aria-hidden="true" />{MEDAL_NAME[medal]}</span>;

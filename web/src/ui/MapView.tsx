@@ -37,6 +37,8 @@ interface Props {
   youColor?: string;
   /** the hider's colour: the ring around their hiding spot */
   spotColor?: string;
+  /** after the game: the way you travelled, station by station along the tracks */
+  travelled?: number[] | null;
   /** group play: teammates' pings, and the stations teammates have picked */
   pings?: TeamPing[];
   teamSel?: TeamSel[];
@@ -131,6 +133,11 @@ function MapInner(p: Props & { theme: 'light' | 'dark' }) {
     const coords = (route ?? []).map((id) => [data.stations[id].lon, data.stations[id].lat]);
     return { type: 'FeatureCollection' as const, features: coords.length > 1 ? [{ type: 'Feature' as const, properties: {}, geometry: { type: 'LineString' as const, coordinates: coords } }] : [] };
   };
+  const travelFC = () => {
+    const { data, travelled } = latest.current;
+    const coords = (travelled ?? []).map((id) => [data.stations[id].lon, data.stations[id].lat]);
+    return { type: 'FeatureCollection' as const, features: coords.length > 1 ? [{ type: 'Feature' as const, properties: {}, geometry: { type: 'LineString' as const, coordinates: coords } }] : [] };
+  };
   const trailFC = () => {
     const { data, trail } = latest.current;
     const coords = (trail ?? []).map((id) => [data.stations[id].lon, data.stations[id].lat]);
@@ -191,6 +198,9 @@ function MapInner(p: Props & { theme: 'light' | 'dark' }) {
       m.addLayer({ id: 'anim-line', type: 'line', source: 'anim', filter: ['==', ['geometry-type'], 'LineString'], paint: { 'line-color': C.ink, 'line-width': 4 }, layout: { 'line-cap': 'round', 'line-join': 'round' } });
       m.addSource('trail', { type: 'geojson', data: trailFC() });
       m.addLayer({ id: 'trail', type: 'line', source: 'trail', paint: { 'line-color': C.ink, 'line-width': 2, 'line-dasharray': [1, 1.2], 'line-opacity': 0.8 }, layout: { 'line-cap': 'round' } });
+      m.addSource('travel', { type: 'geojson', data: travelFC() });
+      m.addLayer({ id: 'travel-casing', type: 'line', source: 'travel', paint: { 'line-color': C.ink, 'line-width': 7.5 }, layout: { 'line-cap': 'round', 'line-join': 'round' } });
+      m.addLayer({ id: 'travel', type: 'line', source: 'travel', paint: { 'line-color': '#e4f222', 'line-width': 4 }, layout: { 'line-cap': 'round', 'line-join': 'round' } });
       m.addSource('route', { type: 'geojson', data: routeFC() });
       m.addLayer({ id: 'route-casing', type: 'line', source: 'route', paint: { 'line-color': '#e4f222', 'line-width': 9 }, layout: { 'line-cap': 'round', 'line-join': 'round' } });
       m.addLayer({ id: 'route', type: 'line', source: 'route', paint: { 'line-color': C.ink, 'line-width': 3.5 }, layout: { 'line-cap': 'round', 'line-join': 'round' } });
@@ -247,6 +257,8 @@ function MapInner(p: Props & { theme: 'light' | 'dark' }) {
       m.moveLayer('anim-casing', 'st-sel-glow');
       m.moveLayer('anim-line', 'st-sel-glow');
       // route above the station dots, below the selection / you-are-here markers
+      m.moveLayer('travel-casing', 'st-sel-glow');
+      m.moveLayer('travel', 'st-sel-glow');
       m.moveLayer('route-casing', 'st-sel-glow');
       m.moveLayer('route', 'st-sel-glow');
       const pick = (e: maplibregl.MapMouseEvent) => {
@@ -286,6 +298,7 @@ function MapInner(p: Props & { theme: 'light' | 'dark' }) {
     if (m.getLayer('st-sel-glow')) m.setPaintProperty('st-sel-glow', 'circle-color', you);
     // the route to the picked station and the train riding it, in your colour too
     if (m.getLayer('route-casing')) m.setPaintProperty('route-casing', 'line-color', you);
+    if (m.getLayer('travel')) m.setPaintProperty('travel', 'line-color', you);
     if (m.getLayer('anim-casing')) m.setPaintProperty('anim-casing', 'line-color', you);
     if (m.getLayer('anim-train')) m.setPaintProperty('anim-train', 'circle-stroke-color', you);
     if (m.getLayer('st-reveal')) m.setPaintProperty('st-reveal', 'circle-stroke-color', spot);
@@ -303,6 +316,11 @@ function MapInner(p: Props & { theme: 'light' | 'dark' }) {
     if (!m || !ready.current) return;
     (m.getSource('trail') as GeoJSONSource)?.setData(trailFC());
   }, [p.trail]);
+  useEffect(() => {
+    const m = map.current;
+    if (!m || !ready.current) return;
+    (m.getSource('travel') as GeoJSONSource)?.setData(travelFC());
+  }, [p.travelled]);  // eslint-disable-line react-hooks/exhaustive-deps
 
   useEffect(() => {
     const m = map.current;
