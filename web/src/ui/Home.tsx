@@ -7,7 +7,6 @@ import Icon from './Icon';
 import { MedalBadge } from './Game';
 import { useSettings } from './Settings';
 import { PERSONAS, PERSONA_EPOCH, dailyPersona } from '../engine/persona';
-import { stamps } from '../stamps';
 import '../home.css';
 
 interface HomeProps {
@@ -18,7 +17,6 @@ interface HomeProps {
   onPractice: (d: Difficulty) => void;
   onResumePractice: () => void;
   onVersus: () => void;
-  onStamps: () => void;
 }
 
 // ------------------------------------------------------------------ shared content
@@ -57,7 +55,6 @@ function useHome(p: HomeProps) {
     past: days.filter((d) => d !== p.today),
     status,
     todayStatus: status(p.today),
-    stamps: Object.keys(stamps()).length,
   };
 }
 
@@ -169,15 +166,13 @@ function Feedback({ open, onClose }: { open: boolean; onClose: () => void }) {
   );
 }
 
-function Top({ st, onInfo, onFeedback, onStamps }: { st: number; onInfo: () => void; onFeedback: () => void; onStamps: () => void }) {
-  const n = Object.keys(stamps()).length;
+function Top({ st, onInfo, onFeedback }: { st: number; onInfo: () => void; onFeedback: () => void }) {
   const settings = useSettings(undefined, 'header');
   return (
     <header className="hx-top">
       <div className="brand brand-logo"><img src={import.meta.env.BASE_URL + 'logo-daily-ticket-black.png'} alt="Daily Ticket" width="80" height="40" /><span>Hide and Seek in Japan</span></div>
       <div className="row">
         {st > 0 && <span className="hx-streak">{st}-day streak</span>}
-        <button className="btn sm ghost hx-stamps" onClick={onStamps} aria-label={`Stamp book, ${n} stamps`}><Icon name="stamp" size={16} /><span className="hx-lbl">Stamps{n ? ` · ${n}` : ''}</span></button>
         <button className="btn sm ghost" onClick={onFeedback} aria-label="Feedback" aria-haspopup="dialog"><Icon name="mail" size={16} /><span className="hx-lbl">Feedback</span></button>
         <button className="btn sm ghost" onClick={onInfo} aria-label="Info" aria-haspopup="dialog"><Icon name="info" size={16} /><span className="hx-lbl">Info</span></button>
         {settings.button}
@@ -269,7 +264,7 @@ export default function Home(p: HomeProps) {
   return (
     <div className="home hx hx-c">
       <div className="wrap">
-        <Top st={h.st} onInfo={() => setInfo(true)} onFeedback={() => setFb(true)} onStamps={p.onStamps} />
+        <Top st={h.st} onInfo={() => setInfo(true)} onFeedback={() => setFb(true)} />
         <Feedback open={fb} onClose={() => setFb(false)} />
         <Info open={info} onClose={() => setInfo(false)} n={h.n} />
         <section className="hx-c-hero" aria-labelledby="hx-c-title">
@@ -329,12 +324,6 @@ export default function Home(p: HomeProps) {
             </div>
           </article>
         </section>
-
-        <button className="hx-stampbar" onClick={p.onStamps}>
-          <Icon name="stamp" size={22} />
-          <span><b>Stamp book</b><span className="muted"> · {h.stamps ? `${h.stamps} station stamp${h.stamps === 1 ? '' : 's'} collected` : 'collect an ink stamp at every station you ride to'}</span></span>
-          <Icon name="chevron" size={18} className="rot" />
-        </button>
 
         <section className="hx-c-arch" aria-labelledby="hx-c-arch">
           <div className="arch-head">

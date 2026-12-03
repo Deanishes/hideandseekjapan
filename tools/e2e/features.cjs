@@ -1,4 +1,4 @@
-// Share card, today's board, stamps, hider personality, trivia and regional chimes, on a fixed date
+// Share card, today's board, hider personality, trivia and regional chimes, on a fixed date
 // (6 Dec 2026, a day with a personality). The board uses the local relay only.
 const { chromium } = require('playwright');
 const mqtt = require(__dirname + '/../../web/node_modules/mqtt');
@@ -69,7 +69,7 @@ function publishRetained(entries) {
     P.on('pageerror', (e) => errs.push(name + ' ' + e.message));
     P.on('console', (m) => m.type() === 'error' && !/WebSocket|ERR_/.test(m.text()) && errs.push(name + ' ' + m.text()));
     await P.goto(URL, { waitUntil: 'networkidle' });
-    // home: today's hider on the ticket, and the Stamps button
+    // home: today's hider on the ticket
     const pl = await P.locator('.t-persona').innerText();
     console.log(name, 'ticket:', pl.replace(/\n/g, ' '));
     if (!/Today’s hider: The /.test(pl)) fail('no personality on the ticket');
@@ -95,7 +95,7 @@ function publishRetained(entries) {
       await clearPops(P);
       if (await P.locator('.focus .x').count()) await P.locator('.focus .x').first().click();
     }
-    // ride somewhere else first: a new stamp, trivia and a chime
+    // ride somewhere else first: trivia and a chime
     const g = await P.evaluate((d) => JSON.parse(localStorage.getItem('hsj:game:daily:' + d)), DATE);
     if (!g.persona) fail('no personality in the saved game');
     const stations = await P.evaluate(async () => (await (await fetch('data/stations.json')).json()).map((s) => ({ id: s.id, en: s.en, ja: s.ja })));
@@ -112,7 +112,7 @@ function publishRetained(entries) {
     await P.waitForTimeout(700);
     const arr = await P.locator('.arrive').innerText();
     console.log(name, 'arrival:', arr.replace(/\n/g, ' | '));
-    if (!(await P.locator('.arrive .arrive-stamp').count())) fail('no new stamp on arrival');
+    if (!(await P.locator('.arrive .arrive-fact').count())) fail('no trivia on arrival');
     await P.screenshot({ path: `${OUT}feat-arrive-${name}.png` });
     const notes1 = await P.evaluate(() => window.__notes.slice());
     console.log(name, 'chime notes', notes1.length, notes1.slice(0, 8).join(' '));
@@ -125,7 +125,7 @@ function publishRetained(entries) {
     await P.locator('#end-title').waitFor({ timeout: 30000 });
     await P.waitForTimeout(800);
     const end = await P.locator('.modal').innerText();
-    if (!end.includes('found stamp')) fail('no found stamp on the end card');
+    if (/stamp/i.test(end)) fail('stamp text still on the end card');
     await P.screenshot({ path: `${OUT}feat-end-${name}.png` });
     // copy text: emoji summary with the link, no hiding station
     await P.getByRole('button', { name: /Copy text/ }).click();
@@ -161,18 +161,13 @@ function publishRetained(entries) {
     await P.screenshot({ path: `${OUT}feat-board-${name}.png` });
     await P.locator('.modal').screenshot({ path: `${OUT}feat-endcard-${name}.png` });
 
-    // stamp book from the home screen
+    // the stamp book is gone from home
     await P.getByRole('button', { name: /^Home$/ }).click();
-    await P.locator('.hx-stampbar').click();
-    await P.locator('.sb-stamp').first().waitFor();
-    const n = await P.locator('.sb-stamp').count();
-    const sum = await P.locator('.sb-sum').innerText();
-    console.log(name, 'stamp book:', n, 'stamps ·', sum);
-    if (n !== 2 || !sum.includes('1 found')) fail('stamp book should hold 2 stamps, 1 found');
-    await P.screenshot({ path: `${OUT}feat-stamps-${name}.png` });
-    await P.locator('.sb-prefs li.has').first().screenshot({ path: `${OUT}feat-stamps-${name}-row.png` });
+    await P.locator('.ticket.main').waitFor();
+    if (await P.getByText(/stamp/i).count()) fail('stamp book still on the home page');
     const ov = await P.evaluate(() => document.documentElement.scrollWidth > innerWidth);
-    if (ov) fail('stamp book overflows');
+    if (ov) fail('home overflows');
+    await P.screenshot({ path: `${OUT}feat-home-after-${name}.png`, fullPage: true });
     await ctx.close();
   }
   // a different region plays a different melody

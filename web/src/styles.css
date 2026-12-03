@@ -751,7 +751,7 @@ details.howto[open] summary { border-bottom: 1px solid var(--hairline); }
 .fx.persona { color: var(--ink); background: var(--paper); border-color: var(--line-strong); cursor: pointer; font: inherit; font-size: 12px; }
 .fx.persona.on { background: var(--hl); border-color: var(--ink); }
 @media (max-width: 560px) { .fx.persona .lbl { display: none; } }
-/* arriving somewhere: a new stamp and a line of trivia, under the station sign */
+/* arriving somewhere: a line of trivia, under the station sign */
 .persona-clue, .arrive { position: absolute; z-index: 6; left: 10px; top: 192px; width: min(300px, calc(100vw - 84px)); padding: 10px 34px 10px 12px; border-radius: var(--r-wash); background: var(--paper); font-size: 13px; line-height: 1.4; animation: card-in 0.35s var(--ease); }
 @keyframes card-in { from { opacity: 0; transform: translateY(8px); } }
 .persona-clue .kicker { font-size: 11px; letter-spacing: 0.06em; text-transform: uppercase; color: var(--ash); display: flex; align-items: center; gap: 6px; }
@@ -759,16 +759,11 @@ details.howto[open] summary { border-bottom: 1px solid var(--hairline); }
 .persona-clue .x, .arrive .x { position: absolute; top: 6px; right: 6px; width: 26px; height: 26px; border-radius: var(--r-btn); border: 0; background: var(--bone); display: grid; place-items: center; color: var(--ink); }
 .arrive p { margin: 0; }
 .arrive .arrive-st { margin-top: 4px; color: var(--ash); font-size: 12px; }
-.arrive-stamp { display: flex; align-items: center; gap: 10px; margin: -2px 0 8px; padding-bottom: 8px; border-bottom: 1px solid var(--hairline); }
-.arrive-stamp svg { flex: none; animation: stamp-in 0.5s var(--ease); }
-@keyframes stamp-in { 0% { transform: scale(1.8) rotate(-12deg); opacity: 0; } 60% { transform: scale(0.94); opacity: 1; } 100% { transform: none; } }
 @media (max-width: 560px) { .persona-clue, .arrive { top: 204px; } }
-@media (prefers-reduced-motion: reduce) { .arrive, .persona-clue, .arrive-stamp svg { animation: none; } }
+@media (prefers-reduced-motion: reduce) { .arrive, .persona-clue { animation: none; } }
 
-/* end screen: share buttons, the found stamp and today's board */
+/* end screen: share buttons and today's board */
 .share-row { flex-wrap: wrap; }
-.end-stamp { display: flex; align-items: center; gap: 12px; margin: 0 0 14px; padding: 8px 12px 8px 8px; border: 1px solid var(--hairline); border-radius: var(--r-wash); }
-.end-stamp svg { flex: none; }
 .lb { margin: 4px 0 16px; padding: 14px; border: 1px solid var(--line-strong); border-radius: var(--r-wash); }
 .lb-closed { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 12px; }
 .lb-head { display: flex; justify-content: space-between; align-items: baseline; gap: 8px; }

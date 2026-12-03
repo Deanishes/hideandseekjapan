@@ -18,7 +18,6 @@ import MapView, { type RideAnim } from './MapView';
 import { clearRoomNotes, useMapNotes } from './Notes';
 import { useCardPops } from './CardPop';
 import { SoundToggle, playArrive, playEmote } from './sound';
-import { addStamp } from '../stamps';
 import { useSettings, type PlayersPanel } from './Settings';
 import { PING_MS, type TeamPing } from './MapView';
 import { useTutorial } from './Tutorial';
@@ -114,14 +113,6 @@ export default function Versus({ engine: E, onExit, initialCode }: { engine: Eng
   const proposal = match?.phase === 'seek' ? match.proposal ?? null : null;
   if (proposal && !seenAt.current[proposal.id]) seenAt.current[proposal.id] = Date.now();
   const left = proposal ? Math.max(0, CONFIRM_SECONDS - Math.floor((Date.now() - seenAt.current[proposal.id]) / 1000)) : 0;
-
-  // stamp book: the seekers collect the found stamp where a round's hider was caught
-  const nResults = match?.results.length ?? 0;
-  useEffect(() => {
-    const r = match?.results[nResults - 1];
-    if (!match || !r || !r.found || myIdx < 0 || match.players[r.hider]?.id === self.id) return;
-    addStamp(r.spot, 'found');
-  }, [nResults, myIdx]);  // eslint-disable-line react-hooks/exhaustive-deps
 
   useEffect(() => {
     if (!notice) return;
@@ -545,7 +536,7 @@ export default function Versus({ engine: E, onExit, initialCode }: { engine: Eng
   const startSt = E.data.stations[match.start];
 
   if (match.phase === 'pick') {
-    if (amHider) return <HiderPick e={E} match={match} onPick={(id) => { const r = startRound(E, match, id); if (r) { addStamp(id, 'hid'); publish(r.match, r.priv); } }} onExit={leave} status={status} />;
+    if (amHider) return <HiderPick e={E} match={match} onPick={(id) => { const r = startRound(E, match, id); if (r) publish(r.match, r.priv); }} onExit={leave} status={status} />;
     return (
       <Handoff kicker={`${turnLabel(match, match.round)} · you seek${isGroup(match) && seekersOf(match).length > 1 ? ' as a team' : ''}`} title={<><em>{hiderName}</em> is hiding</>} footer={status}>
         <p>They are choosing a station within <b>{fmtTime(match.radius)}</b> by train of <b>{startSt.en}</b>. You start there as soon as they are hidden.</p>

@@ -11,10 +11,8 @@ import { CATEGORIES, LINE_RIDE_USES, THERMO_USES, buildQuestions, categoryLocked
 import { cityName, cityOf } from '../engine/city';
 import { journeyTo, shortestTree } from '../engine/routing';
 import { dailyResults, saveDaily, saveGame, streak } from '../storage';
-import { addStamp, stamps, type StampKind } from '../stamps';
 import { triviaFor, type Trivia } from '../engine/trivia';
 import { PERSONAS } from '../engine/persona';
-import StampArt from './Stamp';
 import TodaysBoard from './Board';
 import { shareImage, shareInfo, shareText } from './share';
 import Icon from './Icon';
@@ -99,8 +97,8 @@ export function chimeFor(e: Engine, to: number, legs?: { line: number }[]): { re
   return { region: e.data.meta.prefs[s.pref]?.region ?? 2, line: last?.line ?? s.lines[0] ?? 0 };
 }
 
-/** an arrival: a line of trivia, and the stamp collected if it is new */
-export interface Arrival { id: number; trivia: Trivia; stamp: { first: boolean; kind: StampKind } | null; key: number }
+/** an arrival: a line of trivia about the station */
+export interface Arrival { id: number; trivia: Trivia; key: number }
 
 const CAT_ICON: Record<Category, string> = { radar: 'radar', thermo: 'thermo', matching: 'match', measuring: 'measure', transit: 'train', photo: 'camera', city: 'city', name: 'kanji', endgame: 'target' };
 const PHOTO_ICON: Record<PhotoKind, string> = { area: 'image', station: 'eye', statue: 'statue', mountain: 'mountain', shrine: 'torii', castle: 'castle', bridge: 'bridge' };
@@ -236,7 +234,7 @@ export default function Game({ engine: E, initial, slot, onExit, onNewPractice, 
 
   useEffect(() => {
     if (!arrival) return;
-    const t = setTimeout(() => setArrival(null), arrival.stamp ? 10000 : 8000);
+    const t = setTimeout(() => setArrival(null), 8000);
     return () => clearTimeout(t);
   }, [arrival]);
 
@@ -357,10 +355,8 @@ export default function Game({ engine: E, initial, slot, onExit, onNewPractice, 
         setAnim({ path, ms, key: g.log.length });
         const chime = chimeFor(E, l.to, l.legs);
         setTimeout(() => playArrive(chime), ms);
-        // a stamp for every station you ride to (the found stamp where you catch the hider), and a line of trivia
-        const foundHere = fresh.some((f) => f.t === 'found' && f.at === l.to);
-        const st = addStamp(l.to, foundHere ? 'found' : 'visit');
-        const arr: Arrival = { id: l.to, trivia: triviaFor(E.data, l.to), stamp: st, key: g.log.length };
+        // a line of trivia about the station you arrive at
+        const arr: Arrival = { id: l.to, trivia: triviaFor(E.data, l.to), key: g.log.length };
         setTimeout(() => setArrival(arr), Math.min(ms, 4000));
         if (g.status === 'playing') {
           const bits = [`${S[l.to].en}: nobody here`];
@@ -1101,7 +1097,6 @@ function EndCard({ g, e, bonus, onClose, onExit, onNewPractice }: { g: GameState
   const daily = g.mode === 'daily';
   // only the first attempt goes on the board
   const first = daily ? dailyResults()[dateKey] : undefined;
-  const stamp = stamps()[g.hide];
   return (
     <div className="overlay" role="dialog" aria-modal="true" aria-labelledby="end-title">
       <div className="modal">
@@ -1144,12 +1139,6 @@ function EndCard({ g, e, bonus, onClose, onExit, onNewPractice }: { g: GameState
             </ul>
           </div>
           {g.mode === 'daily' && <p className="small">Streak: {streak(dateKey)} day(s). The next daily hunt starts at midnight Japan time. Only your first attempt counts.</p>}
-          {found && stamp?.f && (
-            <div className="end-stamp">
-              <StampArt d={e.data} s={hide} stamp={stamp} size={72} />
-              <span className="small">Your <b>stamp book</b> has the 発見 found stamp for {hide.en}{stamp.f === jstDateKey() ? ', collected today' : ''}.</span>
-            </div>
-          )}
           {daily && <TodaysBoard date={dateKey} perfect={perfect} isToday={dateKey === jstDateKey()} mine={first?.found ? { final: first.final, asks: first.asks, rides: first.rides } : null} />}
           <div className="row">
             <button className="btn ghost" onClick={onClose}><Icon name="map" size={18} />Look at the map</button>
@@ -1161,18 +1150,11 @@ function EndCard({ g, e, bonus, onClose, onExit, onNewPractice }: { g: GameState
   );
 }
 
-/** the small card after arriving somewhere: a new stamp, and a line of trivia */
+/** the small card after arriving somewhere: a line of trivia */
 function ArrivalCard({ a, e, onClose }: { a: Arrival; e: Engine; onClose: () => void }) {
   const s = e.data.stations[a.id];
-  const st = a.stamp ? stamps()[a.id] : undefined;
   return (
-    <aside key={a.key} className={'arrive glass' + (a.stamp ? ' has-stamp' : '')} aria-live="polite">
-      {a.stamp && st && (
-        <div className="arrive-stamp">
-          <StampArt d={e.data} s={s} stamp={st} size={64} />
-          <span><b>{a.stamp.kind === 'found' ? 'Found stamp!' : 'New stamp'}</b><span className="muted"> {a.stamp.first ? 'added to your stamp book' : 'mark added'}</span></span>
-        </div>
-      )}
+    <aside key={a.key} className="arrive glass" aria-live="polite">
       <p className="arrive-fact"><span className="muted">{a.trivia.pref} · </span>{a.trivia.fact}</p>
       {a.trivia.station && <p className="arrive-st">{s.en}: {a.trivia.station}</p>}
       <button className="x" onClick={onClose} aria-label="Close"><Icon name="close" size={14} /></button>
