@@ -192,6 +192,8 @@ details.howto[open] summary { border-bottom: 1px solid var(--hairline); }
 .tile.dim[aria-pressed='true'] { opacity: 0.85; }
 .tile .t-title { font-size: 14px; line-height: 1.25; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
 .tile .t-meta { display: flex; justify-content: space-between; align-items: center; gap: 6px; font-size: 12px; color: var(--ash); white-space: nowrap; }
+.tile .t-meta .row { flex-wrap: nowrap; }
+.tile .t-title { flex: none; }
 .tile .cost { color: var(--ink); font-size: 13px; white-space: nowrap; font-variant-numeric: tabular-nums; }
 .tile .cost.free { background: var(--hl); padding: 0 5px; border-radius: 4px; }
 .tile .why { font-size: 11px; color: var(--ash); }
@@ -574,3 +576,45 @@ details.howto[open] summary { border-bottom: 1px solid var(--hairline); }
 .tile.tbonus .why { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; max-width: 100%; }
 .tile.tbonus { min-width: 236px; }
 .tile.tbonus { position: sticky; right: 0; z-index: 1; flex: none; border-style: solid; border-color: var(--line-strong); }
+
+/* ---------------------------------------------------------------- Activity pop-up (button under Tutorial) */
+.modal.activity { width: min(680px, 100%); max-height: min(88vh, 900px); display: flex; flex-direction: column; overflow: hidden; }
+.act-head { display: flex; align-items: flex-start; gap: 12px; padding: 18px 20px 12px; border-bottom: 1px solid var(--hairline); background: var(--bone); }
+.act-head .grow { flex: 1; min-width: 0; }
+.act-head h3 { font-size: 28px; margin: 4px 0 0; }
+.act-head .x { width: 36px; height: 36px; border-radius: var(--r-btn); border: 0; background: var(--paper); display: grid; place-items: center; flex: none; }
+.act-body { overflow-y: auto; padding: 12px 20px 20px; overscroll-behavior: contain; }
+.act-tools { gap: 6px; margin-bottom: 8px; flex-wrap: wrap; }
+.activity .log li { grid-template-columns: 56px minmax(0, 1fr); font-size: 14px; padding: 10px 2px; }
+.activity .log li > span { min-width: 0; }
+.activity .photo-img img { max-height: 56vh; object-fit: contain; }
+@media (max-width: 700px) {
+  .modal.activity { max-height: 92vh; }
+  .act-head { padding: 14px 16px 10px; }
+  .act-body { padding: 10px 14px 16px; }
+}
+
+/* ---------------------------------------------------------------- waiting lobby */
+.lobby-code { display: flex; align-items: center; justify-content: space-between; gap: 16px; flex-wrap: wrap; border: 1px solid #2c2b2a; border-radius: var(--r-wash); padding: 14px 16px; margin-bottom: 20px; }
+.lobby-code b { display: block; font-size: 40px; line-height: 1.1; letter-spacing: 0.12em; color: var(--paper); font-variant-numeric: tabular-nums; }
+.lobby-sec { margin-bottom: 4px; }
+.lobby-sec .micro { margin-bottom: 8px; }
+.lobby-players { margin-bottom: 20px; }
+.lobby-players li.muted span { color: #8f8e8c; }
+.handoff .field label { color: #a9a8a6; }
+.swatch.taken { opacity: 0.22; cursor: not-allowed; background-image: linear-gradient(135deg, transparent 46%, var(--ink) 46%, var(--ink) 54%, transparent 54%) !important; }
+.swatch.taken:hover { transform: none; }
+.seg button:disabled { cursor: default; }
+.seg button:disabled:not(.on) { opacity: 0.6; }
+
+/* ---------------------------------------------------------------- City batch: line ride tiles */
+.tile.lineride { background: var(--bone); border-color: var(--line-strong); }
+.tile.lineride[aria-pressed='true'] { border-color: var(--ink); box-shadow: inset 3px 0 0 var(--hl); }
+.handoff .seg.wrap { width: 100%; }
+
+/* brand logo in the home header */
+.brand-logo { display: inline-flex; align-items: center; gap: 12px; }
+.brand-logo img { display: block; height: 40px; width: auto; }
+@media (max-width: 520px) { .brand-logo img { height: 34px; } .brand-logo span { font-size: 15px; } }
+.btn.join-btn { margin-top: 10px; width: 100%; background: transparent; color: var(--paper, #fff); border: 1px solid rgba(255,255,255,0.55); }
+.btn.join-btn:hover { border-color: var(--hl); color: var(--hl); }

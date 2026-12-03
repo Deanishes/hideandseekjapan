@@ -45,8 +45,10 @@ export interface Match {
   mode?: MatchMode;
   /** group play: how many times each player hides (rounds = each × players) */
   each?: number;
-  /** 1v1: who hides first, chosen by the host when creating the room */
+  /** older rooms: who hides first, chosen when the room was created */
   first?: FirstHider;
+  /** waiting lobby: the host's choice of first hider (a player index, or random), seen by everyone */
+  firstPick?: number | 'random';
   proposal?: Proposal | null;
   /** a short message for everyone (or one player) */
   note?: { id: string; text: string; to?: string } | null;
@@ -62,6 +64,8 @@ type SeekerMove =
 
 export type Act =
   | { id: string; from: string; type: 'join'; name: string; color?: string }
+  /** waiting lobby: a player changes their name or colour */
+  | { id: string; from: string; type: 'profile'; name?: string; color?: string }
   | ({ id: string; from: string; label?: string } & SeekerMove)
   | { id: string; from: string; type: 'vote'; pid: string; yes: boolean }
   | { id: string; from: string; type: 'emote'; text: string }
@@ -149,19 +153,35 @@ export function maskGame(g: GameState): GameState {
   };
 }
 
-export function joinMatch(m: Match, p: Player, rand = Math.random): Match | null {
+/** everyone waits in the lobby (1v1 too) until the host presses Ready */
+export function joinMatch(m: Match, p: Player): Match | null {
   const cap = isGroup(m) ? MAX_GROUP : 2;
   if (m.phase !== 'lobby' || m.players.length >= cap || m.players.some((x) => x.id === p.id)) return null;
-  const players = [...m.players, p];
-  // 1v1 starts as soon as the second player is in; a group waits for the host
-  if (isGroup(m)) return { ...m, players };
-  return { ...m, players, phase: 'pick', hider: pickFirst(2, m.first, rand), round: 1, start: m.start, radius: radiusFor(1) };
+  return { ...m, players: [...m.players, p] };
 }
 
-/** group play: the host starts once everyone is in */
-export function startGroup(m: Match, first: number | 'random' = 0, rand = Math.random): Match | null {
-  if (!isGroup(m) || m.phase !== 'lobby' || m.players.length < 2) return null;
-  return { ...m, phase: 'pick', hider: pickFirst(m.players.length, first, rand), round: 1, rounds: (m.each ?? 1) * m.players.length, radius: radiusFor(1) };
+/** waiting lobby: change a player's name or colour */
+export function updatePlayer(m: Match, id: string, patch: { name?: string; color?: string }): Match | null {
+  if (m.phase !== 'lobby') return null;
+  const i = m.players.findIndex((p) => p.id === id);
+  if (i < 0) return null;
+  const name = patch.name?.trim().slice(0, 16);
+  const players = m.players.map((p, k) => (k === i ? { ...p, ...(name ? { name } : {}), ...(patch.color ? { color: patch.color } : {}) } : p));
+  return { ...m, players };
+}
+
+/** the host's first-hider choice in the lobby (older rooms: the choice made when creating it) */
+export function firstChoice(m: Match): number | 'random' {
+  if (m.firstPick !== undefined) return m.firstPick === 'random' || m.firstPick < m.players.length ? m.firstPick : 0;
+  if (m.first === 'random') return 'random';
+  return m.first === 'guest' && m.players.length > 1 ? 1 : 0;
+}
+
+/** the host pressed Ready: the first hider starts choosing a spot */
+export function startMatch(m: Match, first: number | 'random' = firstChoice(m), rand = Math.random): Match | null {
+  if (m.phase !== 'lobby' || m.players.length < 2) return null;
+  const rounds = isGroup(m) ? (m.each ?? 1) * m.players.length : m.rounds;
+  return { ...m, phase: 'pick', hider: pickFirst(m.players.length, first, rand), round: 1, rounds, start: m.start, radius: radiusFor(1) };
 }
 
 /** the leader(s) on total hiding time; more than one means a draw */

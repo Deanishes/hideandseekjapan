@@ -26,7 +26,9 @@ Chromium and Playwright are preinstalled in Claude Code cloud sessions (`require
 1. **Type-check and build:** `cd web && npx tsc --noEmit -p . && npx vite build`. Vite's `base` is `./`, so the same build works at the domain root and in the dcc-site subfolder.
 2. **Unit tests:** `cd web && npx vitest run`. Expect 21 tests, including a 12-game bot balance run of about 15 s.
 3. **Browser tests:** `tools/e2e/run-all.sh`. It starts `vite preview` on :4173 and the local MQTT relay on :8883 (`tools/relay`, run `npm ci` there once) if they aren't running, then drives the real app.
-   - Coverage: home, Info, Feedback, notes, the countdown in normal and reduced motion, a 1v1 match, who-hides-first, a 3-player group match (confirm votes, keep-a-card, hand-full, card pop-ups, tutorial) and shared group notes.
+   - Coverage: home, Info, Feedback, notes, the countdown in normal and reduced motion, a 1v1 match (waiting lobby, colour change, Ready, Activity pop-up), who-hides-first in the lobby, a 3-player group match (confirm votes, keep-a-card, hand-full, card pop-ups, tutorial) and shared group notes.
+   - The script leaves `vite preview` and the relay running, so a `| tail` on it never returns: read `/tmp/hsj-e2e-<name>.log` instead.
+   - The test browser has no route to Wikimedia, so photo questions can't be tested end to end there.
    - Screenshots land in `tools/e2e/shots/`, which is git-ignored. Look at them. Multiplayer tests use `?broker=ws://localhost:8883` so they never touch public relays.
 4. **Deploy:** `DCC_DIR=../dcc-site tools/deploy.sh "Plain summary of the change"`.
    - It commits and pushes `source`, then copies `web/dist` to `main` (keeping CNAME and .nojekyll). It finishes by replacing only `dcc-site/hide-and-seek-japan/` and pushing that.
@@ -68,10 +70,11 @@ Chromium and Playwright are preinstalled in Claude Code cloud sessions (`require
   - The hand limit is 6. Over the limit, a "use or discard" modal appears.
   - The computer hider (daily and practice) keeps the best card itself.
 - **`engine/questions.ts`:** question catalogue. The station-name questions cost 60 min (`NAME_COST`).
-- **`engine/versus.ts`:** multiplayer match state, `newMatch`, `joinMatch`, `startGroup`, `nextRound`, `finishRound`, `maskGame` (the copy seekers see: no hiding spot, no hand contents) and `turnLabel`.
+- **`engine/city.ts`:** the City batch, only inside Tokyo's 23 wards and the 20 designated cities: "Also in <city>?", "nearest hospital / library / museum / park / university / police station the same as mine?" (15 min, 2 cards) and **Ride along: <line>** (a question with `spot: true`: every station of that line inside the city is checked from the window; if the hider is on one, the answer names it and only that station is left; 2 per game, 20–60 min by the line's in-city riding time). Data: `web/public/data/city.json`, made by `pipeline/build_city.py` from Wikidata (CC0); loading is optional, so the game runs without it.
+- **`engine/versus.ts`:** multiplayer match state, `newMatch`, `joinMatch`, `updatePlayer`, `startMatch`, `nextRound`, `finishRound`, `maskGame` (the copy seekers see: no hiding spot, no hand contents) and `turnLabel`.
   - **Modes:** 1v1 (`duel`) and Group play (`group`, up to 8; seekers are one team and every move needs team confirmation within 10 s).
   - **Rounds:** chosen as 1–3 rounds, where every player hides once per round. Internally `rounds` counts single hides.
-  - **First hider:** `first` is host, guest or random in 1v1; in group play the host picks a player or Random in the lobby.
+  - **Waiting Lobby:** every room (1v1 too) waits in the lobby; an invite link lands there and asks for a name. Players pick a colour there (colours are unique per room; taken ones are crossed out; a `profile` act carries a change to the host). The host picks who hides first (`firstPick`: a player index or `'random'`, seen by everyone) and presses **Ready** (`startMatch`). Older rooms keep their choice in `first` (`firstChoice`).
   - **Reach:** 3 h 30 from Tokyo in round 1, then 4 h 30 from each last hiding spot (`radiusFor`).
   - The next round auto-starts on the next hider's device after 8 s.
 - **`net.ts`:** a room over public MQTT brokers via WSS (shiftr, EMQX, HiveMQ, Mosquitto). The `state` topic is retained; acts are de-duplicated by id. The hider's device is the referee and the only writer (`writerOf`).
@@ -81,6 +84,7 @@ Chromium and Playwright are preinstalled in Claude Code cloud sessions (`require
   - `ui/Versus.tsx`: multiplayer setup, lobby, hider pick, the hider's live view (`HiderView`) and scores.
   - `ui/MapView.tsx`: MapLibre. `youColor` and `spotColor` are the player colours.
   - `ui/Notes.tsx`: map notes, shared between group seekers and wiped at round end.
+  - `ui/Activity.tsx`: the Activity button under Tutorial on the map (seeker and hider), opening a scrollable pop-up with the log, large photos, Give up / emotes / sound.
   - `ui/Tutorial.tsx`: the how-to-play cards above the dock. "Hide tutorial" is stored in localStorage; the Tutorial button under Note replays them.
   - `ui/CardPop.tsx`: the animated card in the centre of the screen when a power, curse, block or veto is played.
   - `ui/Countdown.tsx`: the "Game starts in 5" departure-board intro (split-flap, shinkansen, line-art skyline). Pure CSS and SVG; a reduced-motion path is in `styles.css` under `.cd`.
@@ -93,3 +97,4 @@ Chromium and Playwright are preinstalled in Claude Code cloud sessions (`require
   - `hsj:tutorial:hidden` and `hsj:tutorial:hider:hidden`: the "Hide tutorial" choice.
   - `hsj:sound`: sound on or off.
 - **Data:** `web/public/data/*` (stations, lines, rail, prefectures) is generated by `pipeline/` from MLIT open data (sources are listed in the Info dialog and README). It's already committed, so you don't need to rerun the pipeline.
+  - `city.json` comes from `pipeline/build_city.py` (Wikidata; needs `cutlet`). The query service was rate-limited to one query a minute in Dec 2026, so the script caches every answer in `data-raw/cache/wikidata/` and waits between queries. Run only one copy at a time. Overpass (OpenStreetMap) would be more complete but its connection kept dropping from the sandbox.

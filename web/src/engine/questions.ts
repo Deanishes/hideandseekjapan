@@ -1,10 +1,11 @@
 import { fmtKm, fmtTime, stDist, type GameData, type Station } from './data';
 import type { Tree } from './routing';
+import { CITY_KINDS, LINE_RIDE_USES, cityName, cityOf, lineInCity, lineRideCost, nearestOf } from './city';
 
 /** station-name questions are cheap to answer but powerful, so they cost an hour */
 export const NAME_COST = 60;
 
-export type Category = 'radar' | 'thermo' | 'matching' | 'measuring' | 'transit' | 'photo' | 'name' | 'endgame';
+export type Category = 'radar' | 'thermo' | 'matching' | 'measuring' | 'transit' | 'photo' | 'city' | 'name' | 'endgame';
 
 export const CATEGORIES: { id: Category; label: string; hint: string }[] = [
   { id: 'radar', label: 'Radar', hint: 'Is the hider within a distance of you? Each distance can be used once.' },
@@ -13,6 +14,7 @@ export const CATEGORIES: { id: Category; label: string; hint: string }[] = [
   { id: 'measuring', label: 'Closer than me?', hint: 'Closer to the sea, higher up, busier… splits Japan in two.' },
   { id: 'photo', label: 'Take a picture', hint: 'The hider sends you a photo. No names shown. Each kind once.' },
   { id: 'transit', label: 'Transit', hint: 'Which kinds of trains stop there, and how far by train?' },
+  { id: 'city', label: 'City', hint: 'Only inside a big city (Tokyo’s 23 wards or a designated city): nearest hospital, library and more, or ride a line through the city.' },
   { id: 'name', label: 'Station name', hint: 'Kanji in the name. Unlocks when 200 or fewer stations are left. Each question costs 1 hour.' },
 ];
 
@@ -27,6 +29,8 @@ export interface Question {
   answer: (s: Station) => string;
   /** human text for an answer value */
   say: (a: string) => string;
+  /** line ride: a Yes means the seeker spots the hider on one of the platforms */
+  spot?: boolean;
 }
 
 export interface AskContext {
@@ -41,6 +45,7 @@ export const RADII = [2, 5, 10, 25, 50, 100, 200, 500];
 export const REACH = [30, 60, 120, 240];
 export const NAME_UNLOCK = 200;
 export const THERMO_USES = 3;
+export { LINE_RIDE_USES };
 export const KANJI: [string, string][] = [
   ['川', 'river'], ['山', 'mountain'], ['田', 'rice field'], ['野', 'field'], ['大', 'big'], ['小', 'small'],
   ['新', 'new'], ['本', 'main / origin'], ['東', 'east'], ['西', 'west'], ['南', 'south'], ['北', 'north'],
@@ -141,6 +146,38 @@ export function buildQuestions(ctx: AskContext): Question[] {
     }
   }
 
+  // ---- city: only inside Tokyo's 23 wards and the designated cities
+  const c = cityOf(data, here);
+  if (c >= 0) {
+    const cn = cityName(data, c);
+    qs.push({
+      key: `city:in:${c}`, cat: 'city', group: `Also in ${cn}?`,
+      ask: `Are you inside ${cn} too?`, cost: 10, draws: 1,
+      answer: (s) => b(cityOf(data, s) === c), say: (a) => (a === 'y' ? `Yes, inside ${cn}` : `No, outside ${cn}`),
+    });
+    for (const [kind, info] of Object.entries(CITY_KINDS)) {
+      const mine = nearestOf(data, here, kind);
+      if (!mine) continue;
+      qs.push({
+        key: `city:${kind}:${mine.i}`, cat: 'city', group: info.label,
+        ask: `Is your nearest ${info.noun} the same as mine (${mine.en}, ${fmtKm(mine.km)})?`, cost: 15, draws: 2,
+        answer: (s) => b(nearestOf(data, s, kind)?.i === mine.i), say: yesNo,
+      });
+    }
+    for (const l of here.lines) {
+      const L = lines[l];
+      const run = lineInCity(data, l, c);
+      if (!L || run.stations.size < 3) continue;
+      qs.push({
+        key: `lineride:${l}:${c}`, cat: 'city', group: `Ride along: ${L.en}`, spot: true,
+        ask: `I ride the ${L.en} through ${cn} and back, watching every platform from the window (${run.stations.size} stations).`,
+        cost: lineRideCost(run.minutes), draws: 2,
+        answer: (s) => b(run.stations.has(s.id)),
+        say: (a) => (a === 'y' ? 'Someone familiar on a platform' : 'Nobody seen from the window'),
+      });
+    }
+  }
+
   // ---- name
   for (const [k, mean] of KANJI) {
     qs.push({
@@ -160,5 +197,6 @@ export function buildQuestions(ctx: AskContext): Question[] {
 export function categoryLocked(cat: Category, ctx: AskContext): string | null {
   if (cat === 'name' && ctx.candidatesLeft > NAME_UNLOCK) return `unlocks at ${NAME_UNLOCK} stations left`;
   if (cat === 'thermo' && !(ctx.rideFrom && ctx.rideFrom.id !== ctx.here.id)) return 'ride somewhere first';
+  if (cat === 'city' && cityOf(ctx.data, ctx.here) < 0) return ctx.data.city ? 'only inside a big city: Tokyo’s 23 wards or a designated city' : 'city data unavailable';
   return null;
 }

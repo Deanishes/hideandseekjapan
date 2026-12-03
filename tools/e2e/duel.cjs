@@ -13,7 +13,7 @@ const BASE = 'http://localhost:4173/?broker=ws://localhost:8883';
   await A.getByRole('button', { name: 'Open a room' }).click();
   await A.locator('#nm').fill('Ann');
   await A.getByRole('button', { name: 'Create room' }).click();
-  await A.getByText('Waiting for your').waitFor({ timeout: 20000 });
+  await A.getByRole('heading', { name: /Waiting\s*Lobby/ }).waitFor({ timeout: 20000 });
   const code = new URL(A.url()).searchParams.get('room');
   console.log('room', code);
   await A.screenshot({ path: OUT + 'vs-lobby.png' });
@@ -21,7 +21,17 @@ const BASE = 'http://localhost:4173/?broker=ws://localhost:8883';
   await B.waitForTimeout(1500); console.log('B text:', (await B.locator('body').innerText()).slice(0, 300));
   await B.locator('#gn').fill('Ben');
   await B.screenshot({ path: OUT + 'vs-invite.png' });
-  await B.getByRole('button', { name: 'Join room' }).click();
+  await B.getByRole('button', { name: 'Join the lobby' }).click();
+  // waiting lobby: nothing starts until the host presses Ready; Ben changes colour meanwhile
+  await A.getByRole('button', { name: /^Ready/ }).waitFor({ timeout: 20000 });
+  await B.getByText('presses Ready').waitFor({ timeout: 20000 });
+  console.log('lobby B taken swatches:', await B.locator('.swatch.taken').count());
+  await B.getByRole('radio', { name: 'Sky blue' }).click();
+  await A.waitForFunction(() => [...document.querySelectorAll('.lobby-players .pdot')].some((d) => d.style.background.includes('63, 169, 245')), null, { timeout: 15000 });
+  console.log('A sees Ben in sky blue: yes; A taken swatches:', await A.locator('.swatch.taken').count());
+  await A.screenshot({ path: OUT + 'vs-lobby-2.png' });
+  await B.screenshot({ path: OUT + 'vs-lobby-guest.png' });
+  await A.getByRole('button', { name: /^Ready/ }).click();
   await A.getByText('Your reach').waitFor({ timeout: 20000 });
   await B.getByText('is hiding').waitFor({ timeout: 20000 });
   await A.waitForTimeout(2500);
@@ -62,8 +72,11 @@ const BASE = 'http://localhost:4173/?broker=ws://localhost:8883';
     for (let i = 0; i < 4 && await B.locator('.overlay').count(); i++) { await B.screenshot({ path: OUT + 'vs-seek-curse.png' }); await B.getByRole('button', { name: 'Got it' }).click(); }
   }
   // emote
-  await B.getByRole('tab', { name: 'Log' }).click();
+  await B.getByRole('button', { name: 'Activity' }).click();
+  await B.locator('.modal.activity').waitFor(); await B.waitForTimeout(700);
+  await B.screenshot({ path: OUT + 'vs-activity-B.png' });
   await B.getByRole('button', { name: 'Tick tock' }).click();
+  await B.locator('.act-head .x').click();
   await A.waitForTimeout(1500);
   console.log('A toast:', await A.locator('.toast').innerText().catch(() => ''));
   // cheat for the test: ride to the hiding spot

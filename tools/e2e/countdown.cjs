@@ -8,7 +8,7 @@ require('fs').mkdirSync(__dirname + '/shots', { recursive: true });
       const p = await ctx.newPage();
       const errs = []; p.on('pageerror', (e) => errs.push(e.message));
       await p.goto('http://localhost:4173/', { waitUntil: 'networkidle' });
-      await p.getByRole('button', { name: /Start the hunt/ }).click();
+      await p.getByRole('button', { name: /Today’s Game/ }).click();
       await p.locator('.cd').waitFor();
       const t0 = Date.now();
       for (const t of [30, 200, 1080, 1180, 1280, 3000, 5200, 5720, 5800, 5880, 5960, 6300]) {

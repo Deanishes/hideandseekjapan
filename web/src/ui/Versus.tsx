@@ -7,19 +7,20 @@ import { buildQuestions } from '../engine/questions';
 import type { Category } from '../engine/questions';
 import { journeyTo, shortestTree } from '../engine/routing';
 import {
-  CONFIRM_SECONDS, EMOTES, radiusFor, turnLabel, GIVEUP_PENALTY, MAX_GROUP, SEEKER_MOVES, applyAct, hourlyDraws, bonusOf, finishRound, isGroup, joinMatch, leaders, maskGame,
-  newMatch, nextRound, roomCode, seekerLabel, seekersOf, startGroup, startRound, totals, writerOf, type Act, type FirstHider, type Match, type MatchMode, type Player,
+  CONFIRM_SECONDS, EMOTES, radiusFor, turnLabel, GIVEUP_PENALTY, MAX_GROUP, SEEKER_MOVES, applyAct, hourlyDraws, bonusOf, finishRound, firstChoice, isGroup, joinMatch, leaders, maskGame,
+  newMatch, nextRound, roomCode, seekerLabel, seekersOf, startMatch, startRound, totals, updatePlayer, writerOf, type Act, type Match, type MatchMode, type Player,
 } from '../engine/versus';
 import { Room } from '../net';
 import Game, { HIDER_ICON, HereSign, Log, type SeekerAction } from './Game';
 import Icon from './Icon';
+import { useActivity } from './Activity';
 import MapView, { type RideAnim } from './MapView';
 import { clearRoomNotes, useMapNotes } from './Notes';
 import { useCardPops } from './CardPop';
 import { SoundToggle, playArrive } from './sound';
 import { useTutorial } from './Tutorial';
 import Countdown from './Countdown';
-import { ColorPicker, Dot, colorOf } from './Colors';
+import { ColorPicker, Dot, colorOf, freeColor } from './Colors';
 
 /** seconds before the next hider's round starts on its own */
 const AUTO_NEXT_SECONDS = 8;
@@ -57,6 +58,7 @@ function describe(e: Engine, g: GameState, a: SeekerAction): string {
     const tree = shortestTree(e.net, g.here);
     const ctx = askContext(e, g, tree);
     const q = [...buildQuestions(ctx), ...(g.endgame ? letterQuestions(e, g) : [])].find((x) => x.key === a.key);
+    if (q?.spot) return `${q.group} and back, watching from the window (${fmtTime(q.cost)})`;
     return q ? `Ask: “${q.ask}” (${fmtTime(q.cost)})` : 'Ask a question';
   }
   if (a.type === 'ride') {
@@ -69,7 +71,7 @@ function describe(e: Engine, g: GameState, a: SeekerAction): string {
   return 'Give up this round';
 }
 
-const AMNESIA_CATS: [Category, string][] = [['radar', 'Radar'], ['matching', 'Same as mine?'], ['measuring', 'Closer than me?'], ['transit', 'Transit']];
+const AMNESIA_CATS: [Category, string][] = [['radar', 'Radar'], ['matching', 'Same as mine?'], ['measuring', 'Closer than me?'], ['transit', 'Transit'], ['city', 'City']];
 
 export default function Versus({ engine: E, onExit, initialCode }: { engine: Engine; onExit: () => void; initialCode: string | null }) {
   const [self, setSelf] = useState<Player>(me);
@@ -81,9 +83,6 @@ export default function Versus({ engine: E, onExit, initialCode }: { engine: Eng
   const [notice, setNotice] = useState<string | null>(null);
   const [hostRounds, setHostRounds] = useState<number | null>(null);
   const [hostMode, setHostMode] = useState<MatchMode>('duel');
-  const [hostFirst, setHostFirst] = useState<FirstHider>('host');
-  /** group lobby: the host's choice of first hider (a player index or random) */
-  const [groupFirst, setGroupFirst] = useState<number | 'random'>(0);
   /** my vote on the team's current proposal (resent until the hider has it) */
   const [vote, setVote] = useState<{ pid: string; yes: boolean } | null>(null);
   /** the latest map notes another seeker sent this round */
@@ -180,7 +179,7 @@ export default function Versus({ engine: E, onExit, initialCode }: { engine: Eng
   // host: once connected, publish the lobby if we created it
   useEffect(() => {
     if (!code || conn[0] === 0 || !hostRounds || mRef.current) return;
-    publish(newMatch(E, code, self, hostRounds, hostMode, hostFirst));
+    publish(newMatch(E, code, { ...self, color: colorOf(self.color) }, hostRounds, hostMode));
   }, [conn[0], hostRounds, code]);  // eslint-disable-line react-hooks/exhaustive-deps
 
   // guest: keep asking to join until the host lists us
@@ -193,6 +192,24 @@ export default function Versus({ engine: E, onExit, initialCode }: { engine: Eng
     const t = setInterval(send, 3000);
     return () => clearInterval(t);
   }, [code, conn[0], match?.players.length, hostRounds, self.name]);  // eslint-disable-line react-hooks/exhaustive-deps
+
+  // lobby guest: send a new colour until the host's list shows it; a colour taken meanwhile is dropped
+  useEffect(() => {
+    if (!code || !match || match.phase !== 'lobby' || myIdx <= 0) return;
+    const mine = colorOf(match.players[myIdx].color);
+    const want = colorOf(self.color);
+    if (mine === want) return;
+    if (match.players.some((p, i) => i !== myIdx && colorOf(p.color) === want)) {
+      const p = { ...self, color: mine };
+      setSelf(p);
+      lsSet('hsj:me', p);
+      return;
+    }
+    const send = () => room.current?.sendAct({ id: uid(), from: self.id, type: 'profile', color: want });
+    send();
+    const t = setInterval(send, 2500);
+    return () => clearInterval(t);
+  }, [code, match, myIdx, self.color]);  // eslint-disable-line react-hooks/exhaustive-deps
 
   // seeker: resend a pending action until the hider has applied it
   useEffect(() => {
@@ -296,8 +313,18 @@ export default function Versus({ engine: E, onExit, initialCode }: { engine: Eng
     }
     if (writerOf(m) !== self.id) return;
     if (a.type === 'join') {
-      const j = joinMatch(m, { id: a.from, name: a.name, color: colorOf(a.color) });
-      if (j) { publish(j); setNotice(j.hider === 0 ? `${a.name} joined. You hide first.` : `${a.name} joined and hides first.`); }
+      // colours are unique in a room: a colour someone already has becomes the first free one
+      const taken = m.players.map((p) => colorOf(p.color));
+      const want = colorOf(a.color);
+      const j = joinMatch(m, { id: a.from, name: a.name, color: taken.includes(want) ? freeColor(taken) : want });
+      if (j) { publish(j); setNotice(`${a.name} joined the lobby.`); }
+      return;
+    }
+    if (a.type === 'profile') {
+      const color = a.color ? colorOf(a.color) : undefined;
+      if (color && m.players.some((p) => p.id !== a.from && colorOf(p.color) === color)) return;
+      const n = updatePlayer(m, a.from, { name: a.name, color });
+      if (n && JSON.stringify(n.players) !== JSON.stringify(m.players)) publish(n);
       return;
     }
     if (m.phase !== 'seek' || m.done.includes(a.id)) return;
@@ -351,11 +378,10 @@ export default function Versus({ engine: E, onExit, initialCode }: { engine: Eng
 
   // ------------------------------------------------------------------ screens
   if (!code) {
-    return <Setup self={self} onSelf={(p) => { setSelf(p); lsSet('hsj:me', p); }} onCreate={(rounds, mode, first) => {
+    return <Setup self={self} onSelf={(p) => { setSelf(p); lsSet('hsj:me', p); }} onCreate={(rounds, mode) => {
       const c = roomCode();
       setHostRounds(rounds);
       setHostMode(mode);
-      setHostFirst(first);
       setMatch(null);
       setCode(c);
       setRoomParam(c);
@@ -369,11 +395,6 @@ export default function Versus({ engine: E, onExit, initialCode }: { engine: Eng
   const status = <ConnStatus conn={conn} />;
   const wait = Math.floor((Date.now() - since) / 1000);
 
-  // arrived through an invite link without a name yet
-  if (!self.name.trim() && !hostRounds && !(match && myIdx >= 0)) {
-    return <NameGate code={code} color={self.color} onName={(name, color) => { const p = { ...self, name, color }; setSelf(p); lsSet('hsj:me', p); }} onExit={leave} />;
-  }
-
   const amHost = !!hostRounds || (!!match && myIdx === 0);
   const share = () => {
     const url = `${location.origin}${location.pathname}?room=${code}`;
@@ -386,74 +407,24 @@ export default function Versus({ engine: E, onExit, initialCode }: { engine: Eng
   const lobbyGroup = match ? isGroup(match) : hostMode === 'group';
 
   if (!match || match.phase === 'lobby' || myIdx < 0) {
-    const cap = match && isGroup(match) ? MAX_GROUP : 2;
-    const full = match && myIdx < 0 && (match.players.length >= cap || match.phase !== 'lobby');
-    const joined = !!match && myIdx >= 0;
-    const title = full ? <>This room is <em>{match.phase !== 'lobby' ? 'already playing' : 'full'}</em></>
-      : amHost ? (lobbyGroup ? <>Gather your <em>group</em></> : <>Waiting for your <em>opponent</em></>)
-      : joined ? <>You’re in. Waiting for <em>{match.players[0].name}</em> to start</>
-      : <>Joining room <em>{code}</em></>;
     return (
-      <Handoff kicker={`Room ${code} · ${lobbyGroup ? 'Group play' : '1v1'}`} title={title} footer={status}>
-        {full ? (
-          <div className="row"><button className="btn primary" onClick={leave}>Back</button></div>
-        ) : amHost || joined ? (
-          <>
-            <p>{amHost
-              ? lobbyGroup
-                ? `Share the code or the link. Up to ${MAX_GROUP} players; start when everyone is in. Keep this page open: if you switch apps, come back here so your phone reconnects.`
-                : 'Share the code or the link. The game starts as soon as they join. Keep this page open: if you switch apps, come back here so your phone reconnects.'
-              : 'Keep this page open. The host starts the game when everyone is in.'}</p>
-            {conn[0] === 0 && wait > 8 && (
-              <div className="hint"><b>Can’t reach the relays from this network,</b> so your friends can’t see the room. Try switching between Wi-Fi and mobile data.</div>
-            )}
-            <div className="score" style={{ gridTemplateColumns: '1fr' }}><div><span>Room code</span><b style={{ fontSize: 44, letterSpacing: '0.12em' }}>{code}</b></div></div>
-            {lobbyGroup && match && (
-              <ul className="rounds">
-                {match.players.map((p, i) => <li key={p.id}><span><Dot color={p.color} />{p.name}{p.id === self.id ? ' (you)' : ''}</span><span>{i === 0 ? 'Host' : 'Joined'}</span></li>)}
-              </ul>
-            )}
-            {lobbyGroup && match && amHost && match.players.length >= 2 && (
-              <div className="field">
-                <label id="first-g">Who hides first</label>
-                <div className="seg wrap" role="radiogroup" aria-labelledby="first-g">
-                  {match.players.map((p, i) => (
-                    <button key={p.id} role="radio" aria-checked={groupFirst === i} className={groupFirst === i ? 'on' : ''} onClick={() => setGroupFirst(i)}><Dot color={p.color} />{p.id === self.id ? 'Me' : p.name}</button>
-                  ))}
-                  <button role="radio" aria-checked={groupFirst === 'random'} className={groupFirst === 'random' ? 'on' : ''} onClick={() => setGroupFirst('random')}><Icon name="shuffle" size={16} />Random</button>
-                </div>
-              </div>
-            )}
-            {lobbyGroup && match && !amHost && match.players.length >= 2 && <p className="small">The host chooses who hides first.</p>}
-            <div className="row">
-              {amHost && lobbyGroup && match && (
-                <button className="btn primary" disabled={match.players.length < 2} onClick={() => { const n = startGroup(match, typeof groupFirst === 'number' && groupFirst >= match.players.length ? 0 : groupFirst); if (n) { publish(n); setNotice(`${n.players[n.hider].name} hides first.`); } }}>
-                  {match.players.length < 2 ? 'Waiting for players…' : `Start with ${match.players.length} players`}
-                </button>
-              )}
-              <button className={'btn ' + (amHost && lobbyGroup && match ? 'ghost' : 'primary')} onClick={share}><Icon name="copy" size={16} />Share invite link</button>
-              <button className="btn ghost" onClick={leave}>{amHost ? 'Cancel' : 'Leave'}</button>
-            </div>
-          </>
-        ) : (
-          <>
-            <p>Connecting to the room and asking the host to let you in…</p>
-            {wait > 8 && (
-              <div className="hint">
-                {conn[0] === 0 ? (
-                  <><b>Can’t reach the relays from this network.</b> Try switching between Wi-Fi and mobile data.</>
-                ) : heard ? (
-                  <><b>The host’s room is there</b> but they haven’t let you in yet. Their screen may be paused: ask them to open the game again.</>
-                ) : (
-                  <><b>No sign of the host yet ({wait}s).</b> Check the code is <b>{code}</b>, and ask them to bring the game back on screen (phones pause it when you switch apps). They should see “Online”.</>
-                )}
-              </div>
-            )}
-            <div className="row"><button className="btn ghost" onClick={leave}>Cancel</button></div>
-          </>
-        )}
-        {notice && <p className="small">{notice}</p>}
-      </Handoff>
+      <Lobby
+        code={code} match={match} self={self} myIdx={myIdx} amHost={amHost} group={lobbyGroup} conn={conn} heard={heard} wait={wait} status={status} notice={notice}
+        onShare={share} onLeave={leave}
+        onName={(name, color) => { const p = { ...self, name, color }; setSelf(p); lsSet('hsj:me', p); }}
+        onColor={(color) => {
+          const p = { ...self, color };
+          setSelf(p);
+          lsSet('hsj:me', p);
+          if (match && amHost) { const n = updatePlayer(match, self.id, { color }); if (n) publish(n); }
+        }}
+        onFirst={(f) => match && publish({ ...match, firstPick: f })}
+        onReady={() => {
+          if (!match) return;
+          const n = startMatch(match);
+          if (n) { publish(n); setNotice(n.hider === myIdx ? 'You hide first.' : `${n.players[n.hider].name} hides first.`); }
+        }}
+      />
     );
   }
 
@@ -589,24 +560,107 @@ export default function Versus({ engine: E, onExit, initialCode }: { engine: Eng
 }
 
 // ------------------------------------------------------------------ pieces
-function NameGate({ code, color, onName, onExit }: { code: string; color?: string; onName: (n: string, color: string) => void; onExit: () => void }) {
-  const [n, setN] = useState('');
-  const [c, setC] = useState(colorOf(color));
+/** the waiting lobby: everyone lands here (an invite link too), picks a colour, and the host presses Ready */
+function Lobby({ code, match, self, myIdx, amHost, group, conn, heard, wait, status, notice, onShare, onLeave, onName, onColor, onFirst, onReady }: {
+  code: string; match: Match | null; self: Player; myIdx: number; amHost: boolean; group: boolean; conn: [number, number]; heard: number; wait: number;
+  status: React.ReactNode; notice: string | null; onShare: () => void; onLeave: () => void; onName: (name: string, color: string) => void;
+  onColor: (hex: string) => void; onFirst: (f: number | 'random') => void; onReady: () => void;
+}) {
+  const [name, setName] = useState(self.name);
+  const cap = match && isGroup(match) ? MAX_GROUP : 2;
+  const joined = !!match && myIdx >= 0;
+  const playing = !!match && match.phase !== 'lobby';
+  const full = !!match && !joined && (match.players.length >= cap || playing);
+  const named = self.name.trim().length > 0;
+  const players = match?.players ?? [];
+  const others = players.filter((p) => p.id !== self.id).map((p) => colorOf(p.color));
+  const first = match ? firstChoice(match) : 0;
+  const rounds = match ? (isGroup(match) ? match.each ?? 1 : Math.max(1, Math.round(match.rounds / 2))) : 0;
+  const host = players[0]?.name || 'the host';
+  const [pick, setPick] = useState(() => (others.includes(colorOf(self.color)) ? freeColor(others) : colorOf(self.color)));
+  const kicker = `Room ${code} · ${group ? 'Group play' : '1v1'}${rounds ? ` · ${rounds} ${rounds === 1 ? 'round' : 'rounds'}` : ''}`;
+
+  if (full) {
+    return (
+      <Handoff kicker={kicker} title={<>This room is <em>{playing ? 'already playing' : 'full'}</em></>} footer={status}>
+        <div className="row"><button className="btn primary" onClick={onLeave}>Back</button></div>
+      </Handoff>
+    );
+  }
   return (
-    <Handoff kicker={`Room ${code}`} title={<>You’re invited to <em>Hide and Seek</em></>}>
-      <p>Enter your name to join. One player hides, everyone else seeks, and you take turns hiding.</p>
-      <div className="field">
-        <label htmlFor="gn" style={{ color: '#a9a8a6' }}>Your name</label>
-        <input id="gn" value={n} maxLength={16} autoFocus onChange={(ev) => setN(ev.target.value)} onKeyDown={(ev) => { if (ev.key === 'Enter' && n.trim()) onName(n.trim(), c); }} />
+    <Handoff kicker={kicker} title={<>Waiting <em>Lobby</em></>} footer={status}>
+      <div className="lobby-code">
+        <div><span className="micro">Room code</span><b>{code}</b></div>
+        <button className="btn primary" onClick={onShare}><Icon name="copy" size={16} />Share invite link</button>
       </div>
-      <div className="field">
-        <label id="gcol" style={{ color: '#a9a8a6' }}>Your colour on the map</label>
-        <ColorPicker id="gcol" value={c} onChange={setC} />
+      {conn[0] === 0 && wait > 8 && (
+        <div className="hint"><b>Can’t reach the relays from this network,</b> so the room can’t be seen. Try switching between Wi-Fi and mobile data.</div>
+      )}
+
+      <div className="lobby-sec">
+        <div className="micro">Players · {players.length} of {cap}</div>
+        <ul className="rounds lobby-players">
+          {players.map((p, i) => (
+            <li key={p.id}><span><Dot color={p.color} />{p.name}{p.id === self.id ? ' (you)' : ''}</span><span>{i === 0 ? 'Host' : 'Joined'}</span></li>
+          ))}
+          {players.length < 2 && <li className="muted"><span>Waiting for {group ? 'players' : 'your opponent'}… share the code or the link.</span></li>}
+          {!match && <li className="muted"><span>Connecting to the room…</span></li>}
+        </ul>
       </div>
+
+      {joined || amHost ? (
+        <div className="field">
+          <label id="lcol">Your colour on the map</label>
+          <ColorPicker id="lcol" value={self.color} taken={others} onChange={onColor} />
+        </div>
+      ) : !named ? (
+        <>
+          <div className="field">
+            <label htmlFor="gn">Your name</label>
+            <input id="gn" value={name} maxLength={16} autoFocus onChange={(ev) => setName(ev.target.value)} onKeyDown={(ev) => { if (ev.key === 'Enter' && name.trim()) onName(name.trim(), pick); }} />
+          </div>
+          <div className="field">
+            <label id="gcol">Your colour on the map</label>
+            <ColorPicker id="gcol" value={pick} taken={others} onChange={setPick} />
+          </div>
+          <div className="row"><button className="btn primary" disabled={!name.trim()} onClick={() => onName(name.trim(), pick)}>Join the lobby</button></div>
+        </>
+      ) : (
+        <>
+          <p>Asking {host} to let you in…</p>
+          {wait > 8 && (
+            <div className="hint">
+              {conn[0] === 0 ? <><b>Can’t reach the relays from this network.</b> Try switching between Wi-Fi and mobile data.</>
+                : heard ? <><b>The room is there</b> but {host} hasn’t let you in yet. Their screen may be paused: ask them to open the game again.</>
+                  : <><b>No sign of the host yet ({wait}s).</b> Check the code is <b>{code}</b>, and ask them to bring the game back on screen (phones pause it when you switch apps). They should see “Online”.</>}
+            </div>
+          )}
+        </>
+      )}
+
+      {match && players.length >= 2 && (
+        <div className="field">
+          <label id="first-l">Who hides first{amHost ? '' : ` · ${host} decides`}</label>
+          <div className="seg wrap" role="radiogroup" aria-labelledby="first-l">
+            {players.map((p, i) => (
+              <button key={p.id} role="radio" aria-checked={first === i} disabled={!amHost} className={first === i ? 'on' : ''} onClick={() => onFirst(i)}><Dot color={p.color} />{p.id === self.id ? 'Me' : p.name}</button>
+            ))}
+            <button role="radio" aria-checked={first === 'random'} disabled={!amHost} className={first === 'random' ? 'on' : ''} onClick={() => onFirst('random')}><Icon name="shuffle" size={16} />Random</button>
+          </div>
+        </div>
+      )}
+
       <div className="row">
-        <button className="btn primary" disabled={!n.trim()} onClick={() => onName(n.trim(), c)}>Join room</button>
-        <button className="btn ghost" onClick={onExit}>Cancel</button>
+        {amHost && match && (
+          <button className="btn primary" disabled={players.length < 2} onClick={onReady}>
+            <Icon name="check" size={18} />{players.length < 2 ? 'Waiting for players…' : `Ready · start with ${players.length}`}
+          </button>
+        )}
+        {!amHost && joined && <span className="small">Keep this page open. The game starts when {host} presses Ready.</span>}
+        <button className="btn ghost" onClick={onLeave}>{amHost ? 'Cancel' : 'Leave'}</button>
       </div>
+      {amHost && <p className="small muted">Keep this page open: if you switch apps to share the link, come back here so your phone reconnects.</p>}
+      {notice && <p className="small">{notice}</p>}
     </Handoff>
   );
 }
@@ -649,10 +703,9 @@ function Scores({ match }: { match: Match }) {
   );
 }
 
-function Setup({ self, onSelf, onCreate, onJoin, onExit }: { self: Player; onSelf: (p: Player) => void; onCreate: (rounds: number, mode: MatchMode, first: FirstHider) => void; onJoin: (code: string) => void; onExit: () => void }) {
+function Setup({ self, onSelf, onCreate, onJoin, onExit }: { self: Player; onSelf: (p: Player) => void; onCreate: (rounds: number, mode: MatchMode) => void; onJoin: (code: string) => void; onExit: () => void }) {
   const [mode, setMode] = useState<MatchMode>('duel');
   const [each, setEach] = useState(1);
-  const [first, setFirst] = useState<FirstHider>('host');
   const [join, setJoin] = useState('');
   const named = self.name.trim().length > 0;
   return (
@@ -670,10 +723,6 @@ function Setup({ self, onSelf, onCreate, onJoin, onExit }: { self: Player; onSel
               <label htmlFor="nm">Your name</label>
               <input id="nm" value={self.name} maxLength={16} placeholder="e.g. Dean" onChange={(ev) => onSelf({ ...self, name: ev.target.value })} />
             </div>
-            <div className="field">
-              <label id="col">Your colour on the map</label>
-              <ColorPicker id="col" value={self.color} onChange={(color) => onSelf({ ...self, color })} />
-            </div>
             <h2>Create a room</h2>
             <div className="field">
               <label>Game type</label>
@@ -688,17 +737,8 @@ function Setup({ self, onSelf, onCreate, onJoin, onExit }: { self: Player; onSel
                 {[1, 2, 3].map((n) => <button key={n} role="radio" aria-checked={each === n} className={each === n ? 'on' : ''} onClick={() => setEach(n)}>{n} {n === 1 ? 'Round' : 'Rounds'}</button>)}
               </div>
             </div>
-            {mode === 'duel' ? (
-              <div className="field">
-                <label id="first-d">Who hides first</label>
-                <div className="seg" role="radiogroup" aria-labelledby="first-d">
-                  {([['host', 'Me'], ['guest', 'My friend'], ['random', 'Random']] as [FirstHider, string][]).map(([k, l]) => (
-                    <button key={k} role="radio" aria-checked={first === k} className={first === k ? 'on' : ''} onClick={() => setFirst(k)}>{k === 'random' && <Icon name="shuffle" size={16} />}{l}</button>
-                  ))}
-                </div>
-              </div>
-            ) : <p className="small muted" style={{ margin: '0 0 12px' }}>You choose who hides first once everyone is in the room.</p>}
-            <button className="btn primary block" disabled={!named} onClick={() => onCreate(mode === 'duel' ? each * 2 : each, mode, first)}>Create room</button>
+            <p className="small muted" style={{ margin: '0 0 12px' }}>Next comes the waiting lobby: everyone picks a colour there, you choose who hides first, and you press Ready when everyone is in.</p>
+            <button className="btn primary block" disabled={!named} onClick={() => onCreate(mode === 'duel' ? each * 2 : each, mode)}>Create room</button>
             <h2 style={{ marginTop: 28 }}>Join a room</h2>
             <div className="field">
               <label htmlFor="code">Room code</label>
@@ -800,7 +840,6 @@ function HiderView({ e, match, priv, opponent, notice, status, onExit, onPlay, o
 }) {
   const S = e.data.stations;
   const g = priv ?? match.game!;
-  const [tab, setTab] = useState<'cards' | 'activity'>('cards');
   const [sel, setSel] = useState<number | null>(null);
   const [cat, setCat] = useState<Category>('radar');
   const [toast, setToast] = useState<string | null>(null);
@@ -839,6 +878,16 @@ function HiderView({ e, match, priv, opponent, notice, status, onExit, onPlay, o
   const notes = useMapNotes(e, 'hider:' + g.seedKey);
   const pops = useCardPops(g.log, g.seedKey, { seeker: opponent, hider: 'You' });
   const tut = useTutorial('hider');
+  const activity = useActivity('Activity', `${g.log.filter((l) => l.t === 'ask').length} questions · ${g.log.filter((l) => l.t === 'ride').length} rides · hidden for ${fmtTime(g.time)}`, () => (
+    <>
+      <div className="row act-tools">
+        {EMOTES.map((t) => <button key={t} className="btn sm" onClick={() => onEmote(t)}>{t}</button>)}
+        <SoundToggle />
+      </div>
+      {priv && <p className="small muted" style={{ margin: '0 0 8px' }}>Time bonus so far: +{bonusOf(priv)} min ({priv.qBonus ?? 0} from questions, {cardBonus(priv)} from cards in hand).</p>}
+      <Log g={g} e={e} large />
+    </>
+  ));
   const [intro, setIntro] = useState(() => g.log.length <= 1);
   // the seekers' dot takes the colour of the first seeker; your hiding spot is ringed in yours
   const seekColor = colorOf(match.players[seekersOf(match)[0]]?.color);
@@ -881,6 +930,7 @@ function HiderView({ e, match, priv, opponent, notice, status, onExit, onPlay, o
       </div>
         {notes.button}
         {tut.button}
+        {activity.button}
       </div>
       {shown && <div className="toast" role="status">{shown}</div>}
 
@@ -912,6 +962,7 @@ function HiderView({ e, match, priv, opponent, notice, status, onExit, onPlay, o
 
       {!intro && tut.ui}
       {!intro && pops.ui}
+      {activity.ui}
       {intro && <Countdown from={S[match.start].en} fromJa={S[match.start].ja} onDone={() => setIntro(false)} />}
       {pick && !pops.open && !intro && (
         <div className="confirm-wrap" role="dialog" aria-modal="true" aria-labelledby="pk-t">
@@ -965,15 +1016,13 @@ function HiderView({ e, match, priv, opponent, notice, status, onExit, onPlay, o
 
       <nav className="dock glass" aria-label="Hider actions">
         <div className="dock-top">
-          <div className="tabs" role="tablist">
-            <button role="tab" aria-selected={tab === 'cards'} className={'tab' + (tab === 'cards' ? ' on' : '')} onClick={() => setTab('cards')}><Icon name="cards" size={18} />Cards{g.hand.length > 0 && <span className="badge">{g.hand.length}</span>}</button>
-            <button role="tab" aria-selected={tab === 'activity'} className={'tab' + (tab === 'activity' ? ' on' : '')} onClick={() => setTab('activity')}><Icon name="log" size={18} />Activity</button>
+          <div className="tabs">
+            <span className="tab on"><Icon name="cards" size={18} />Cards{g.hand.length > 0 && <span className="badge">{g.hand.length}</span>}</span>
           </div>
-          <div className="dock-hint">{tab === 'cards' ? 'Each question draws cards and you keep one; you also draw one every game hour. Play curses whenever you like.' : `Everything ${opponent} has done so far.`}</div>
+          <div className="dock-hint">Each question draws cards and you keep one; you also draw one every game hour. Play curses whenever you like. Everything {opponent} has done is under Activity.</div>
           {status}
         </div>
         <div className="dock-body">
-          {tab === 'cards' && (
             <div className="strip">
               {g.hand.length === 0 && <div className="empty">No cards yet. The hider draws them when {opponent} asks questions, and one every game hour.</div>}
               {g.hand.map((c, i) => {
@@ -993,17 +1042,6 @@ function HiderView({ e, match, priv, opponent, notice, status, onExit, onPlay, o
                 </div>
               )}
             </div>
-          )}
-          {tab === 'activity' && (
-            <div className="logscroll">
-              <div className="row" style={{ marginBottom: 8, gap: 6 }}>
-                {EMOTES.map((t) => <button key={t} className="btn sm" onClick={() => onEmote(t)}>{t}</button>)}
-                <SoundToggle />
-              </div>
-              {priv && <p className="small muted" style={{ margin: '0 0 8px' }}>Time bonus so far: +{bonusOf(priv)} min ({priv.qBonus ?? 0} from questions, {cardBonus(priv)} from cards in hand).</p>}
-              <Log g={g} e={e} />
-            </div>
-          )}
         </div>
       </nav>
     </div>

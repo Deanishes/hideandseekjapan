@@ -1,0 +1,10 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 860 440" role="img" aria-label="Daily Ticket">
+  <g fill="none" stroke="#e4f222" stroke-width="16" stroke-linecap="round" stroke-linejoin="round">
+    <path d="M145 12H750M812 12Q846 12 846 46V396Q846 430 812 430H150Q80 430 80 380C80 345 22 345 22 305C22 265 80 265 80 225C80 185 22 185 22 145C22 105 80 105 80 72Q80 12 145 12"/>
+    <path d="M668 78h52a14 14 0 0 1 14 14v58a14 14 0 0 1-14 14h-52a14 14 0 0 1-14-14V92a14 14 0 0 1 14-14zM654 126h80M676 104h36M672 164l-14 26M716 164l14 26M676 145h.1M712 145h.1" stroke-width="12"/>
+  </g>
+  <g font-family="Inter, 'Helvetica Neue', Helvetica, Arial, sans-serif" font-weight="800" fill="#0c0a08" letter-spacing="-4">
+    <text x="140" y="200" font-size="170">DAILY</text>
+    <text x="140" y="370" font-size="170">TICKET</text>
+  </g>
+</svg>

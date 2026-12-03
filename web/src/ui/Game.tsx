@@ -3,14 +3,16 @@ import { CARD_INFO, SEEKER_INFO, type CardKind, type SeekerKind } from '../engin
 import { fmtKm, fmtTime, stDist, type Station } from '../engine/data';
 import {
   ask, askContext, askPhoto, availability, bonusMinutes, cardBonus, powerBlock, dailyNumber, finalTime, giveUp, letterQuestions, photoUsed, playPower, playSplit, preview, questionCost,
-  ride, rideMinutes, splitPlan, thermoUsed, windowSweep, ENDGAME_AT, PHOTO_COST, PHOTO_INFO, PHOTO_KINDS, POWER_UNLOCK,
+  lineRidesUsed, ride, rideMinutes, splitPlan, thermoUsed, windowSweep, ENDGAME_AT, PHOTO_COST, PHOTO_INFO, PHOTO_KINDS, POWER_UNLOCK,
   type Engine, type GameState, type LogEntry, type Photo, type PhotoKind,
 } from '../engine/game';
 import { fetchPhoto } from '../engine/photo';
-import { CATEGORIES, THERMO_USES, buildQuestions, categoryLocked, type Category, type Question } from '../engine/questions';
+import { CATEGORIES, LINE_RIDE_USES, THERMO_USES, buildQuestions, categoryLocked, type Category, type Question } from '../engine/questions';
+import { cityName, cityOf } from '../engine/city';
 import { journeyTo, shortestTree } from '../engine/routing';
 import { saveDaily, saveGame, streak } from '../storage';
 import Icon from './Icon';
+import { useActivity } from './Activity';
 import { useCardPops } from './CardPop';
 import { SoundToggle, playArrive } from './sound';
 import { useTutorial } from './Tutorial';
@@ -66,12 +68,12 @@ function powerMessage(l: Extract<LogEntry, { t: 'power' }>): string {
   }
 }
 
-type Tab = 'ask' | 'ride' | 'powers' | 'final' | 'log';
+type Tab = 'ask' | 'ride' | 'powers' | 'final';
 type FinalSub = 'window' | 'letters' | 'split';
 type Explain = { kind: 'hider'; card: CardKind; blocked?: boolean } | { kind: 'power'; card: SeekerKind };
 interface Answer { title: string; a: string; cls: 'yes' | 'no' | 'veto' | 'photo'; sub: string; rewards: SeekerKind[]; lost: number; photo?: Photo }
 
-const CAT_ICON: Record<Category, string> = { radar: 'radar', thermo: 'thermo', matching: 'match', measuring: 'measure', transit: 'train', photo: 'camera', name: 'kanji', endgame: 'target' };
+const CAT_ICON: Record<Category, string> = { radar: 'radar', thermo: 'thermo', matching: 'match', measuring: 'measure', transit: 'train', photo: 'camera', city: 'city', name: 'kanji', endgame: 'target' };
 const PHOTO_ICON: Record<PhotoKind, string> = { area: 'image', station: 'eye', statue: 'statue', mountain: 'mountain', shrine: 'torii', castle: 'castle', bridge: 'bridge' };
 export const HIDER_ICON: Record<CardKind, string> = { bonus15: 'bonus', bonus30: 'bonus', bonus60: 'bonus', bonus5: 'bonus', bonus10: 'bonus', bonus20: 'bonus', cancelled: 'cancelled', signal: 'signal', amnesia: 'amnesia', veto: 'veto' };
 
@@ -125,6 +127,14 @@ function targetOf(e: Engine, q: Question, yes: Set<number>): Preview {
     const px = -dy / n, py = dx / n;
     pv.line = [[mx - (px * 20) / k, my - py * 20], [mx + (px * 20) / k, my + py * 20]];
     pv.points = [{ lat: A.lat, lon: A.lon }, { lat: H.lat, lon: H.lon }];
+  } else if (kind === 'city' && a !== 'in' && e.data.city?.poi[a]) {
+    // name the facilities of that kind around you; your nearest is marked
+    const list = e.data.city.poi[a];
+    const mine = list[Number(b)];
+    if (mine) {
+      const near = list.map((p, i) => ({ p, i, d: Math.hypot(p[2] - mine[2], (p[3] - mine[3]) * 0.82) })).filter((x) => x.d < 0.05).sort((x, y) => x.d - y.d).slice(0, 10);
+      pv.labels = near.map(({ p, i }) => ({ lat: p[2], lon: p[3], text: p[0], mine: i === Number(b) }));
+    }
   } else if (a === 'air' && (kind === 'meas' || kind === 'match')) {
     // name the major airports on the map; yours is marked
     const h = S[Number(b)];
@@ -145,6 +155,8 @@ function cameraFor(e: Engine, q: Question, here: Station): { lat: number; lon: n
   const S = e.data.stations;
   const [kind, a, b] = q.key.split(':');
   if (kind === 'radar') return { lat: here.lat, lon: here.lon, zoom: Math.max(3.8, Math.min(11, 10.6 - Math.log2(Number(a) / 2.5))) };
+  if (kind === 'city') return { lat: here.lat, lon: here.lon, zoom: a === 'in' ? 9.6 : 12.4 };
+  if (kind === 'lineride') return { lat: here.lat, lon: here.lon, zoom: 10.6 };
   if (kind === 'thermo') {
     const A = S[Number(a)], H = S[Number(b)];
     return { lat: (A.lat + H.lat) / 2, lon: (A.lon + H.lon) / 2, zoom: Math.max(4, Math.min(10, 9.5 - Math.log2(Math.max(1, stDist(A, H)) / 10))) };
@@ -426,11 +438,25 @@ export default function Game({ engine: E, initial, slot, onExit, onNewPractice, 
     tab === 'ask' ? (cat === 'thermo' ? `${catInfo.hint} ${Math.max(0, THERMO_USES - thermoUsed(g))} of ${THERMO_USES} left.` : catInfo.hint)
       : tab === 'ride' ? 'Tap a station on the map or pick one below.'
         : tab === 'powers' ? (g.endgame ? 'Final Approach: powers are locked for the rest of the game.' : g.candidates.length >= POWER_UNLOCK ? `Powers unlock below ${POWER_UNLOCK} stations left.` : 'Earned by questions that rule out 25% or more of the stations left.')
-          : tab === 'final' ? (finalSub === 'window' ? 'Rides rule out every possible station your train stops at.' : finalSub === 'letters' ? 'First letter of the station’s English name. 10 min each.' : 'One free use: which half of the map is the hider in?')
-          : `${g.log.filter((l) => l.t === 'ask').length} questions · ${g.log.filter((l) => l.t === 'ride').length} rides`;
+          : finalSub === 'window' ? 'Rides rule out every possible station your train stops at.' : finalSub === 'letters' ? 'First letter of the station’s English name. 10 min each.' : 'One free use: which half of the map is the hider in?';
 
   const mapPreview = pv;
   const notes = useMapNotes(E, g.seedKey, remote?.notes);
+  const activity = useActivity('Activity', `${g.log.filter((l) => l.t === 'ask').length} questions · ${g.log.filter((l) => l.t === 'ride').length} rides · ${fmtTime(g.time)}`, () => (
+    <>
+      <div className="row act-tools">
+        {!ended && <button className="btn ghost sm" onClick={doGiveUp}><Icon name="flag" size={16} />Give up</button>}
+        {ended && !showEnd && !remote && <button className="btn sm" onClick={() => { activity.close(); setShowEnd(true); }}>Show result</button>}
+        <SoundToggle />
+      </div>
+      {remote?.onEmote && (
+        <div className="row act-tools">
+          {(remote.emotes ?? []).map((t) => <button key={t} className="btn sm" onClick={() => remote.onEmote!(t)}>{t}</button>)}
+        </div>
+      )}
+      <Log g={g} e={E} large />
+    </>
+  ));
 
   return (
     <div className={'game' + (g.endgame && !ended ? ' endgame' : '')}>
@@ -472,6 +498,7 @@ export default function Game({ engine: E, initial, slot, onExit, onNewPractice, 
       </div>
         {notes.button}
         {tut.button}
+        {activity.button}
       </div>
       {busy && <div className="toast" role="status">{remote?.pendingText ?? `Waiting for ${remote?.opponent}’s answer…`}</div>}
       {photoBusy && <div className="toast" role="status">The hider is taking a picture…</div>}
@@ -512,12 +539,18 @@ export default function Game({ engine: E, initial, slot, onExit, onNewPractice, 
             </div>
             <button className="x" onClick={() => setSelKey(null)} aria-label="Close"><Icon name="close" size={18} /></button>
           </div>
-          {split && (
+          {split && (selQ.spot ? (
+            <div className="split">
+              <div className="yes"><b>{split.yes.size.toLocaleString('en')}</b><span>possible on the line</span></div>
+              <div><b>{split.no.toLocaleString('en')}</b><span>left if nobody is seen</span></div>
+            </div>
+          ) : (
             <div className="split">
               <div className="yes"><b>{split.yes.size.toLocaleString('en')}</b><span>left if Yes</span></div>
               <div><b>{split.no.toLocaleString('en')}</b><span>left if No</span></div>
             </div>
-          )}
+          ))}
+          {selQ.spot && <p className="small muted" style={{ margin: '0 0 10px', lineHeight: 1.5 }}>You end up back where you started. If the hider is at one of these stations, you spot them on the platform and only that station is left. {Math.max(0, LINE_RIDE_USES - lineRidesUsed(g))} of {LINE_RIDE_USES} line rides left.</p>}
           {(() => {
             const why = ended ? 'game over' : availability(E, g, selQ, ctx);
             const cost = questionCost(g, selQ);
@@ -526,7 +559,7 @@ export default function Game({ engine: E, initial, slot, onExit, onNewPractice, 
                 {why && <div className="warn">Not available: {why}.</div>}
                 <div className="row">
                   <button className="btn primary" disabled={!!why} onClick={() => doAsk(selQ)}>
-                    <Icon name="ask" size={18} />{cost ? `Ask · +${cost} min` : 'Ask · free'}
+                    <Icon name={selQ.spot ? 'eye' : 'ask'} size={18} />{selQ.spot ? 'Ride along' : 'Ask'}{cost ? ` · +${cost} min` : ' · free'}
                   </button>
                   <span className="small muted">Adds a {selQ.draws * 5} min time bonus at the end. The hider draws {selQ.draws} card{selQ.draws > 1 ? 's and keeps one' : ''}.</span>
                 </div>
@@ -645,14 +678,13 @@ export default function Game({ engine: E, initial, slot, onExit, onNewPractice, 
               ['ride', 'ride', 'Ride'],
               ['powers', 'cards', 'Powers'],
               ...(g.endgame ? [['final', 'target', 'Final'] as [Tab, string, string]] : []),
-              ['log', 'log', 'Log'],
             ] as [Tab, string, string][]).map(([t, ic, label]) => (
               <button
                 key={t} role="tab" aria-label={label} aria-selected={tab === t} className={'tab' + (tab === t ? ' on' : '') + (t === 'final' ? ' final' : '')}
                 onClick={() => { setTab(t); setHoverKey(null); setSplitSel(false); }}
               >
                 <Icon name={ic} size={18} />
-                <span className={t === 'powers' || t === 'log' || t === 'final' ? 'lbl-long' : ''}>{label}</span>
+                <span className={t === 'powers' || t === 'final' ? 'lbl-long' : ''}>{label}</span>
                 {t === 'powers' && g.seekerHand.length > 0 && <span className="badge">{g.seekerHand.length}</span>}
               </button>
             ))}
@@ -699,12 +731,19 @@ export default function Game({ engine: E, initial, slot, onExit, onNewPractice, 
                       );
                     });
                   }
-                  return [thermoNote, ...questions.filter((q) => q.cat === cat).map((q) => {
+                  const cityNote = cat === 'city' ? (
+                    <div className="uses-card" key="city-uses">
+                      <b>{cityName(E.data, cityOf(E.data, here))}</b>
+                      <span>{Math.max(0, LINE_RIDE_USES - lineRidesUsed(g))} of {LINE_RIDE_USES} line rides left</span>
+                      <span className="pips">{Array.from({ length: LINE_RIDE_USES }).map((_, i) => <i key={i} className={i < lineRidesUsed(g) ? 'used' : ''} />)}</span>
+                    </div>
+                  ) : null;
+                  return [thermoNote, cityNote, ...questions.filter((q) => q.cat === cat).map((q) => {
                     const why = ended ? 'game over' : availability(E, g, q, ctx);
                     const cost = questionCost(g, q);
                     return (
                       <button
-                        key={q.key} className={'tile' + (why ? ' dim' : '')} aria-pressed={selKey === q.key} disabled={ended}
+                        key={q.key} className={'tile' + (q.spot ? ' lineride' : '') + (why ? ' dim' : '')} aria-pressed={selKey === q.key} disabled={ended}
                         title={q.ask}
                         onPointerEnter={(ev) => { if (ev.pointerType === 'mouse') setHoverKey(q.key); }}
                         onPointerLeave={(ev) => { if (ev.pointerType === 'mouse') setHoverKey(null); }}
@@ -715,7 +754,7 @@ export default function Game({ engine: E, initial, slot, onExit, onNewPractice, 
                         <span className="t-title">{q.group}</span>
                         {why ? <span className="why">{why}</span> : null}
                         <span className="t-meta">
-                          <span className="row" style={{ gap: 4 }}><Icon name="target" size={13} />{selKey === q.key ? 'Shown' : 'Preview'}</span>
+                          <span className="row" style={{ gap: 4 }}><Icon name={q.spot ? 'eye' : 'target'} size={13} />{q.spot ? 'Window' : selKey === q.key ? 'Shown' : 'Preview'}</span>
                           <span className={'cost' + (cost ? '' : ' free')}>{cost ? `+${cost}′` : 'FREE'}</span>
                         </span>
                       </button>
@@ -835,21 +874,6 @@ export default function Game({ engine: E, initial, slot, onExit, onNewPractice, 
             </>
           )}
 
-          {tab === 'log' && (
-            <div className="logscroll">
-              <div className="row" style={{ marginBottom: 8, gap: 6 }}>
-                {!ended && <button className="btn ghost" style={{ minHeight: 36, padding: '6px 12px' }} onClick={doGiveUp}><Icon name="flag" size={16} />Give up</button>}
-                <SoundToggle />
-              </div>
-              {remote?.onEmote && (
-                <div className="row" style={{ marginBottom: 8, gap: 6 }}>
-                  {(remote.emotes ?? []).map((t) => <button key={t} className="btn sm" onClick={() => remote.onEmote!(t)}>{t}</button>)}
-                </div>
-              )}
-              {ended && !showEnd && !remote && <button className="btn" style={{ minHeight: 36, padding: '6px 12px', marginBottom: 8 }} onClick={() => setShowEnd(true)}>Show result</button>}
-              <Log g={g} e={E} />
-            </div>
-          )}
         </div>
       </nav>
 
@@ -875,6 +899,7 @@ export default function Game({ engine: E, initial, slot, onExit, onNewPractice, 
       {finalIntro && !showEnd && <FinalIntro left={g.candidates.length} onClose={() => { setFinalIntro(false); setAnswer(null); fitCandidates(); }} />}
       {!ended && !showEnd && !intro && tut.ui}
       {!intro && pops.ui}
+      {activity.ui}
       {intro && <Countdown from={S[g.start].en} fromJa={S[g.start].ja} onDone={() => setIntro(false)} />}
       {explain.length > 0 && !showEnd && !finalIntro && !pops.open && !intro && <ExplainModal x={explain[0]} onClose={closeExplain} />}
       {showEnd && ended && (
@@ -935,7 +960,7 @@ function ExplainModal({ x, onClose }: { x: Explain; onClose: () => void }) {
   );
 }
 
-export function Log({ g, e }: { g: GameState; e: Engine }) {
+export function Log({ g, e, large }: { g: GameState; e: Engine; large?: boolean }) {
   const S = e.data.stations;
   const items = [...g.log].reverse();
   return (
@@ -953,7 +978,7 @@ export function Log({ g, e }: { g: GameState; e: Engine }) {
           case 'endgame': return <li key={i} className="final"><span className="tm">{fmtTime(l.time)}</span><span><b>Final approach</b>: {l.left} stations left. Window, first-letter and Split tools unlocked.</span></li>;
           case 'split': return <li key={i} className="final"><span className="tm">{fmtTime(l.time)}</span><span><b>Split</b>: {l.text} · {l.removed} ruled out</span></li>;
           case 'photo': return l.photo
-            ? <li key={i}><span className="tm">{fmtTime(l.time)}</span><span>Photo: <b>{PHOTO_INFO[l.kind].name}</b>{l.photo.km != null ? ` · ${l.photo.km} km from the hider` : ''} <span className="muted">(+{l.cost} min)</span><PhotoView p={l.photo} reveal={g.status !== 'playing'} small /></span></li>
+            ? <li key={i}><span className="tm">{fmtTime(l.time)}</span><span>Photo: <b>{PHOTO_INFO[l.kind].name}</b>{l.photo.km != null ? ` · ${l.photo.km} km from the hider` : ''} <span className="muted">(+{l.cost} min)</span><PhotoView p={l.photo} reveal={g.status !== 'playing'} small={!large} /></span></li>
             : <li key={i}><span className="tm">{fmtTime(l.time)}</span><span className="muted">No photo found ({PHOTO_INFO[l.kind].name}), no time charged.</span></li>;
           case 'draw': return null;
           case 'found': return <li key={i} className="ride"><span className="tm">{fmtTime(l.time)}</span><span><b>Found!</b> The hider was at {S[l.at].en}.</span></li>;
@@ -1032,6 +1057,12 @@ function useBlobUrl(url: string): string | null {
 function PhotoView({ p, reveal, small }: { p: Photo; reveal: boolean; small?: boolean }) {
   const [big, setBig] = useState(false);
   const src = useBlobUrl(p.url);
+  useEffect(() => {
+    if (!big) return;
+    const onKey = (ev: KeyboardEvent) => { if (ev.key === 'Escape') setBig(false); };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, [big]);
   // the author, licence and page are only shown once the round is over: they often name the place
   const caption = reveal
     ? <a href={p.page} target="_blank" rel="noreferrer">{p.credit}</a>

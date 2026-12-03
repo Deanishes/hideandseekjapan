@@ -22,16 +22,25 @@ export function myColor(): string {
   try { return colorOf(JSON.parse(localStorage.getItem('hsj:me') ?? 'null')?.color); } catch { return DEFAULT_COLOR; }
 }
 
-export function ColorPicker({ value, onChange, id = 'col' }: { value?: string; onChange: (hex: string) => void; id?: string }) {
+/** the first palette colour nobody in the room has yet */
+export function freeColor(taken: string[]): string {
+  return PALETTE.find((p) => !taken.includes(p.hex))?.hex ?? DEFAULT_COLOR;
+}
+
+/** taken: colours other players in the room already have (shown crossed out, not selectable) */
+export function ColorPicker({ value, onChange, id = 'col', taken = [] }: { value?: string; onChange: (hex: string) => void; id?: string; taken?: string[] }) {
   const cur = colorOf(value);
   return (
     <div className="swatches" role="radiogroup" aria-labelledby={id}>
-      {PALETTE.map((p) => (
-        <button
-          key={p.id} type="button" role="radio" aria-checked={cur === p.hex} aria-label={p.name} title={p.name}
-          className={'swatch' + (cur === p.hex ? ' on' : '')} style={{ background: p.hex }} onClick={() => onChange(p.hex)}
-        />
-      ))}
+      {PALETTE.map((p) => {
+        const off = taken.includes(p.hex) && cur !== p.hex;
+        return (
+          <button
+            key={p.id} type="button" role="radio" aria-checked={cur === p.hex} aria-label={off ? `${p.name} (taken)` : p.name} title={off ? `${p.name}: taken` : p.name}
+            disabled={off} className={'swatch' + (cur === p.hex ? ' on' : '') + (off ? ' taken' : '')} style={{ background: p.hex }} onClick={() => onChange(p.hex)}
+          />
+        );
+      })}
     </div>
   );
 }

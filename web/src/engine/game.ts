@@ -3,7 +3,7 @@ import {
   type CardKind, type SeekerKind,
 } from './cards';
 import { stDist, type GameData, type Station } from './data';
-import { THERMO_USES, buildQuestions, categoryLocked, type AskContext, type Category, type Question } from './questions';
+import { LINE_RIDE_USES, THERMO_USES, buildQuestions, categoryLocked, type AskContext, type Category, type Question } from './questions';
 import { Rng, hashSeed } from './rng';
 import { journeyTo, shortestTree, type Journey, type Network, type Tree } from './routing';
 
@@ -293,7 +293,13 @@ export function availability(e: Engine, g: GameState, q: Question, ctx: AskConte
     if (asked.some((k) => k.startsWith(`radar:${r}:`))) return 'already used';
   }
   if (q.cat === 'thermo' && thermoUsed(g) >= THERMO_USES) return `all ${THERMO_USES} used`;
+  if (q.spot && lineRidesUsed(g) >= LINE_RIDE_USES) return `both line rides used`;
   return null;
+}
+
+/** line rides along a city line so far (2 per game) */
+export function lineRidesUsed(g: GameState): number {
+  return Object.keys(g.asked).filter((k) => k.startsWith('lineride:')).length;
 }
 
 export function thermoUsed(g: GameState): number {
@@ -444,7 +450,9 @@ export function ask(e: Engine, g0: GameState, q: Question): AskResult {
   const S = e.data.stations;
   const rng = new Rng(g.rng);
   const hideAns = q.answer(S[g.hide]);
-  const keep = g.candidates.filter((id) => q.answer(S[id]) === hideAns);
+  // a line ride that passes the hider's platform: the seeker spots them, so only that station is left
+  const spotted = !!q.spot && hideAns === 'y';
+  const keep = spotted ? [g.hide] : g.candidates.filter((id) => q.answer(S[id]) === hideAns);
   const before = g.candidates.length;
   const removed = before - keep.length;
   const cost = questionCost(g, q);
@@ -469,7 +477,8 @@ export function ask(e: Engine, g0: GameState, q: Question): AskResult {
   g.time += cost;
   g.asked[q.key] = g.qCount;
   g.candidates = keep;
-  g.log.push({ t: 'ask', key: q.key, cat: q.cat, text: q.ask, answer: q.say(hideAns), raw: hideAns, cost, removed, left: keep.length, time: g.time, at: g.here });
+  const said = spotted ? `Someone familiar on the platform at ${S[g.hide].en}` : q.say(hideAns);
+  g.log.push({ t: 'ask', key: q.key, cat: q.cat, text: q.ask, answer: said, raw: hideAns, cost, removed, left: keep.length, time: g.time, at: g.here });
   const extra: LogEntry[] = [];
   // a good question earns the seeker powers
   const share = before ? removed / before : 0;

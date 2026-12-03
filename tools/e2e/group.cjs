@@ -15,17 +15,17 @@ const gotIt = async (P) => { for (let i = 0; i < 6 && await P.locator('.overlay'
   await A.getByRole('radio', { name: 'Group play' }).click();
   await A.screenshot({ path: OUT + 'g-setup.png' });
   await A.getByRole('button', { name: 'Create room' }).click();
-  await A.getByText('Gather your').waitFor({ timeout: 20000 });
+  await A.getByRole('heading', { name: /Waiting\s*Lobby/ }).waitFor({ timeout: 20000 });
   const code = new URL(A.url()).searchParams.get('room');
   for (const [P, n] of [[B, 'Ben'], [C, 'Cat']]) {
     await P.goto(BASE + '&room=' + code, { waitUntil: 'networkidle' });
-    await P.locator('#gn').fill(n); await P.getByRole('button', { name: 'Join room' }).click();
+    await P.locator('#gn').fill(n); await P.getByRole('button', { name: 'Join the lobby' }).click();
   }
-  await B.getByText('Waiting for').waitFor({ timeout: 20000 });
-  await A.getByRole('button', { name: 'Start with 3 players' }).waitFor({ timeout: 20000 });
+  await B.getByText('presses Ready').waitFor({ timeout: 20000 });
+  await A.getByRole('button', { name: 'Ready · start with 3' }).waitFor({ timeout: 20000 });
   await A.screenshot({ path: OUT + 'g-lobby-host.png' });
   await B.screenshot({ path: OUT + 'g-lobby-guest.png' });
-  await A.getByRole('button', { name: 'Start with 3 players' }).click();
+  await A.getByRole('button', { name: 'Ready · start with 3' }).click();
   await A.getByText('Your reach').waitFor({ timeout: 20000 });
   await B.getByText('is hiding').waitFor({ timeout: 20000 });
   await B.screenshot({ path: OUT + 'g-wait.png' });

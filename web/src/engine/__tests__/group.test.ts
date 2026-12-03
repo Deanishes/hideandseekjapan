@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { joinMatch, keptHand, nextRound, seekerOf, seekersOf, startGroup, finishRound, leaders, type Match } from '../versus';
+import { firstChoice, joinMatch, keptHand, nextRound, seekerOf, seekersOf, startMatch, finishRound, leaders, updatePlayer, type Match } from '../versus';
 import { cardBlock, hiderKeep, bonusMinutes, powerBlock, type GameState } from '../game';
 import { DECK } from '../cards';
 import { pickFirst, radiusFor, turnLabel } from '../versus';
@@ -10,17 +10,28 @@ const base = (mode: 'duel' | 'group'): Match => ({
 });
 
 describe('multiplayer', () => {
-  it('1v1 starts as soon as the second player joins and refuses a third', () => {
-    const m = joinMatch(base('duel'), { id: 'b', name: 'B' })!;
+  it('1v1 waits in the lobby until the host is ready, and refuses a third player', () => {
+    const l = joinMatch(base('duel'), { id: 'b', name: 'B' })!;
+    expect(l.phase).toBe('lobby');
+    expect(joinMatch(l, { id: 'c', name: 'C' })).toBeNull();
+    const m = startMatch(l)!;
     expect(m.phase).toBe('pick');
-    expect(joinMatch({ ...m, phase: 'lobby' }, { id: 'c', name: 'C' })).toBeNull();
+    expect(m.rounds).toBe(2);
     expect(seekerOf(m)).toBe(1);
+    expect(startMatch(base('duel'))).toBeNull();
+  });
+  it('players change their colour or name in the lobby only', () => {
+    const l = joinMatch(base('duel'), { id: 'b', name: 'B', color: '#e4f222' })!;
+    const n = updatePlayer(l, 'b', { color: '#3fa9f5', name: '  Bea ' })!;
+    expect(n.players[1]).toEqual({ id: 'b', name: 'Bea', color: '#3fa9f5' });
+    expect(updatePlayer(l, 'zz', { color: '#3fa9f5' })).toBeNull();
+    expect(updatePlayer(startMatch(l)!, 'b', { color: '#3fa9f5' })).toBeNull();
   });
   it('group waits for the host, then rounds = turns each x players and the hider rotates', () => {
     let m = base('group');
     for (const id of ['b', 'c']) m = joinMatch(m, { id, name: id })!;
     expect(m.phase).toBe('lobby');
-    const s = startGroup(m)!;
+    const s = startMatch(m)!;
     expect(s.rounds).toBe(6);
     expect(seekersOf(s)).toEqual([1, 2]);
     const g = { status: 'found', time: 100, hand: [], hide: 7 } as unknown as GameState;
@@ -60,13 +71,17 @@ describe('multiplayer', () => {
   });
 
   it('the host chooses who hides first', () => {
-    expect(joinMatch({ ...base('duel'), first: 'guest' }, { id: 'b', name: 'B' })!.hider).toBe(1);
-    expect(joinMatch({ ...base('duel'), first: 'host' }, { id: 'b', name: 'B' })!.hider).toBe(0);
-    expect(joinMatch({ ...base('duel'), first: 'random' }, { id: 'b', name: 'B' }, () => 0.9)!.hider).toBe(1);
+    const d = joinMatch(base('duel'), { id: 'b', name: 'B' })!;
+    expect(startMatch({ ...d, firstPick: 1 })!.hider).toBe(1);
+    expect(startMatch({ ...d, firstPick: 0 })!.hider).toBe(0);
+    expect(startMatch({ ...d, firstPick: 'random' }, undefined, () => 0.9)!.hider).toBe(1);
+    // rooms made before the lobby kept the choice in 'first'
+    expect(firstChoice({ ...d, first: 'guest' })).toBe(1);
+    expect(firstChoice({ ...d, firstPick: 5 })).toBe(0);
     let g = joinMatch(base('group'), { id: 'b', name: 'B' })!;
     g = joinMatch(g, { id: 'c', name: 'C' })!;
-    expect(startGroup(g, 2)!.hider).toBe(2);
-    expect(startGroup(g, 'random', () => 0.5)!.hider).toBe(1);
+    expect(startMatch(g, 2)!.hider).toBe(2);
+    expect(startMatch(g, 'random', () => 0.5)!.hider).toBe(1);
     expect(pickFirst(3, 7)).toBe(0);
   });
 

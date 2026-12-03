@@ -1,3 +1,5 @@
+import type { CityData } from './city';
+
 export type Mode = 'shinkansen' | 'jr' | 'rail' | 'subway' | 'tram' | 'monorail' | 'funicular';
 
 export interface Station {
@@ -44,6 +46,8 @@ export interface Meta {
 }
 
 export interface GameData {
+  /** facilities and city limits for the City questions (missing: no City questions) */
+  city?: CityData;
   stations: Station[]; // indexed by id
   lines: Line[];
   walks: [number, number, number][];
@@ -54,10 +58,12 @@ export interface GameData {
 const BASE = import.meta.env.BASE_URL + 'data/';
 
 export async function loadData(): Promise<GameData> {
-  const [stations, lj, meta] = await Promise.all([
+  const [stations, lj, meta, city] = await Promise.all([
     fetch(BASE + 'stations.json').then((r) => r.json()),
     fetch(BASE + 'lines.json').then((r) => r.json()),
     fetch(BASE + 'meta.json').then((r) => r.json()),
+    // optional: the game still works without City questions if this file can't be loaded
+    fetch(BASE + 'city.json').then((r) => (r.ok ? (r.json() as Promise<CityData>) : undefined)).catch(() => undefined),
   ]);
   const byId: Station[] = [];
   for (const s of stations as Station[]) byId[s.id] = s;
@@ -67,6 +73,7 @@ export async function loadData(): Promise<GameData> {
     lines: lj.lines,
     walks: lj.walks,
     meta,
+    city,
     playable: byId.filter((s) => s && s.play).map((s) => s.id),
   };
 }

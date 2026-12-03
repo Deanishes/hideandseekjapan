@@ -2,10 +2,12 @@ import { describe, it, expect } from 'vitest';
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { majorAirportsOnly, type GameData, type Station } from '../data';
+import type { CityData } from '../city';
 import { buildNetwork, shortestTree, journeyTo } from '../routing';
 import { newGame, ask, ride, powerBlock, askContext, availability, finalTime, playPower, playSplit, letterQuestions, windowSweep, migrate, POWER_UNLOCK, ENDGAME_AT, type Engine, type GameState } from '../game';
-import { buildQuestions } from '../questions';
-import { applyAct, finishRound, joinMatch, maskGame, newMatch, nextRound, startRound, totals, radiusFor, type Act } from '../versus';
+import { buildQuestions, categoryLocked } from '../questions';
+import { cityOf } from '../city';
+import { applyAct, finishRound, joinMatch, maskGame, newMatch, nextRound, startMatch, startRound, totals, radiusFor, type Act } from '../versus';
 import { hiderPlay, tokyoStation, reachableWithin, askPhoto, photoUsed } from '../game';
 
 function load(): GameData {
@@ -16,7 +18,8 @@ function load(): GameData {
   const byId: Station[] = [];
   for (const s of stations) byId[s.id] = s;
   majorAirportsOnly(meta, byId);
-  return { stations: byId, lines: lj.lines, walks: lj.walks, meta, playable: byId.filter((s) => s && s.play).map((s) => s.id) };
+  const city = JSON.parse(readFileSync(join(dir, 'city.json'), 'utf8')) as CityData;
+  return { stations: byId, lines: lj.lines, walks: lj.walks, meta, city, playable: byId.filter((s) => s && s.play).map((s) => s.id) };
 }
 
 const data = load();
@@ -205,6 +208,8 @@ describe('engine', () => {
   it('1v1: two rounds, hider answers, seeker never sees the spot, reach grows', () => {
     let m = newMatch(E, 'TEST1', { id: 'a', name: 'Ann' }, 2);
     m = joinMatch(m, { id: 'b', name: 'Ben' })!;
+    expect(m.phase).toBe('lobby');
+    m = startMatch(m)!;
     expect(m.phase).toBe('pick');
     for (let round = 1; round <= 2; round++) {
       expect(m.radius).toBe(radiusFor(round));
@@ -321,5 +326,41 @@ describe('engine', () => {
     expect(pr.state.seekerHand.length).toBe(2);
     // airport questions only know the major airports
     expect(data.meta.airports.length).toBe(24);
+  });
+});
+
+describe('city questions', () => {
+  it('only inside a big city: nearest facility questions and the line ride', () => {
+    const tokyo = tokyoStation(data);
+    const g0 = newGame(data, 'practice', 'medium', 'city-1');
+    const g = { ...g0, here: tokyo, candidates: data.playable.slice() };
+    const ctx = askContext(E, g, null);
+    const qs = buildQuestions(ctx).filter((q) => q.cat === 'city');
+    expect(cityOf(data, S[tokyo])).toBe(0);
+    expect(qs.some((q) => q.key.startsWith('city:hospital:'))).toBe(true);
+    expect(categoryLocked('city', ctx)).toBeNull();
+    // the same facility is "the same as mine" for the seeker's own station
+    for (const q of qs.filter((x) => x.key.startsWith('city:') && !x.key.startsWith('city:in'))) expect(q.answer(S[tokyo])).toBe('y');
+    // somewhere rural: the batch is locked
+    const rural = data.playable.find((id) => cityOf(data, S[id]) < 0 && S[id].pref === 0)!;
+    expect(categoryLocked('city', askContext(E, { ...g, here: rural }, null))).toMatch(/big city/);
+
+    // line ride: a hider on the line is spotted; only that station is left
+    const lr = qs.find((q) => q.spot)!;
+    expect(lr).toBeTruthy();
+    const onLine = data.playable.find((id) => id !== tokyo && lr.answer(S[id]) === 'y')!;
+    const a = ask(E, { ...g, hide: onLine }, lr).state;
+    expect(a.candidates).toEqual([onLine]);
+    const said = a.log.filter((l) => l.t === 'ask').at(-1) as Extract<GameState['log'][number], { t: 'ask' }>;
+    expect(said.answer).toContain(S[onLine].en);
+    // a hider off the line: every station on the line is ruled out
+    const off = data.playable.find((id) => lr.answer(S[id]) === 'n' && cityOf(data, S[id]) === 0)!;
+    const b = ask(E, { ...g, hide: off }, lr).state;
+    expect(b.candidates.some((id) => lr.answer(S[id]) === 'y')).toBe(false);
+    expect(b.candidates).toContain(off);
+    // two line rides per game
+    const lr2 = qs.filter((q) => q.spot)[1] ?? lr;
+    const c = ask(E, { ...b, asked: { ...b.asked, 'lineride:x:0': 1 } }, lr2).state;
+    expect(availability(E, c, lr2, askContext(E, c, null))).toMatch(/used|already/);
   });
 });

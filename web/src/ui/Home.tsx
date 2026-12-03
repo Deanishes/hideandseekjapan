@@ -21,6 +21,7 @@ const HOW: [string, string, string][] = [
   ['ask', 'Ask', 'Radar (each distance once), thermometer (3 uses), “same as mine?”, “closer than me?”, transit and kanji questions. Hover or tap a question to see what it targets before you spend time on it.'],
   ['ride', 'Ride', 'Tap any station and ride there. Times come from a model of the network: Shinkansen, JR, private railways, subways and trams, with waits and changes.'],
   ['camera', 'Take a picture', 'Ask the hider for a photo: the view from their station, somewhere within 20 km, or the closest statue, mountain, shrine, castle or bridge and how far it is.'],
+  ['city', 'City', 'Inside Tokyo’s 23 wards or one of the 20 big designated cities, ask whether the hider’s nearest hospital, library, museum, park, university or police station is the same as yours, or ride a line through the city and back, watching every platform from the window (2 per game).'],
   ['cards', 'Earn powers', 'Below 800 stations left you get a free power, and every question that rules out 25% or more of the rest earns another.'],
   ['curse', 'The hider fights back', 'Every question adds a small time bonus to the final time, and the hider draws cards and keeps one: curses like Cancelled train and Amnesia, or a Veto.'],
   ['target', 'Final Approach', 'At 30 stations left, rides rule out every station you pass, first-letter questions unlock and you get one free Split. Powers are locked from then on.'],
@@ -82,7 +83,7 @@ const SOURCES: [string, string, string][] = [
   ['OpenMapTiles', 'The vector tile schema behind the base map.', 'https://openmaptiles.org/'],
   ['OpenStreetMap contributors', 'Map data under the base map.', 'https://www.openstreetmap.org/copyright'],
   ['Wikimedia Commons', 'Photos for the “Take a picture” questions. Each photo is credited after the game.', 'https://commons.wikimedia.org/'],
-  ['Wikidata', 'Finding the closest statue, mountain, shrine, castle or bridge.', 'https://www.wikidata.org/'],
+  ['Wikidata', 'Finding the closest statue, mountain, shrine, castle or bridge, and the hospitals, libraries, museums, parks, universities and police stations for the City questions (CC0).', 'https://www.wikidata.org/'],
   ['Cutlet', 'Automatic romanisation of station names.', 'https://github.com/polm/cutlet'],
   ['MapLibre GL JS', 'Map rendering in the browser.', 'https://maplibre.org/'],
   ['EMQX public broker', 'Relays 1v1 rooms.', 'https://www.emqx.com/en/mqtt/public-mqtt5-broker'],
@@ -114,7 +115,7 @@ function Info({ open, onClose, n }: { open: boolean; onClose: () => void; n: str
         <section>
           <p className="lead">A hide-and-seek game across the Japanese rail network. It&rsquo;s simple: someone hides at one of {n} stations; you start at Tokyo, ask questions and ride trains to narrow it down, and win by reaching their station in as little game time as you can.</p>
           <p>This web game was created with love, from over a decade of travelling around Japan by train, car and boat. The game is inspired by the Hide and Seek format of <Ext href="https://www.youtube.com/@jetlagthegame">Jet Lag: The Game</Ext>, adapted for one player against the clock, or multiple friends online.</p>
-          <p>Built with <Ext href="https://claude.com/claude-code">Claude Code</Ext>, JTG wikipedia, and general design frameworks.</p>
+          <p>Built by hand. Loljks, it&rsquo;s with <Ext href="https://claude.com/claude-code">Claude Code</Ext>, JTG wikipedia, and UI design frameworks and some designed elements in Adobe.</p>
           <div className="social">
             <a className="btn sm ghost" href="https://www.instagram.com/deancookcreative/" target="_blank" rel="noopener noreferrer"><Icon name="instagram" size={16} />Instagram · deancookcreative</a>
             <a className="btn sm ghost" href="https://x.com/Deanishes" target="_blank" rel="noopener noreferrer"><Icon name="external" size={16} />Twitter · @Deanishes</a>
@@ -165,7 +166,7 @@ function Feedback({ open, onClose }: { open: boolean; onClose: () => void }) {
 function Top({ st, onInfo, onFeedback }: { st: number; onInfo: () => void; onFeedback: () => void }) {
   return (
     <header className="hx-top">
-      <div className="brand">Daily Ticket: Hide and Seek in Japan</div>
+      <div className="brand brand-logo"><img src={import.meta.env.BASE_URL + 'logo-daily-ticket.svg'} alt="Daily Ticket" width="86" height="44" /><span>Hide and Seek in Japan</span></div>
       <div className="row">
         {st > 0 && <span className="hx-streak">{st}-day streak</span>}
         <button className="btn sm ghost" onClick={onFeedback} aria-label="Feedback" aria-haspopup="dialog"><Icon name="mail" size={16} /><span className="hx-lbl">Feedback</span></button>
@@ -278,7 +279,7 @@ export default function Home(p: HomeProps) {
             <div className="t-stub">
               {ts.kind === 'done'
                 ? <><span className="punch" aria-hidden="true" /><span className="t-used">{ts.short}</span><button className="btn" onClick={() => p.onDaily(p.today)}>See map</button></>
-                : <><span className="t-stub-no">#{h.no}</span><button className="btn primary" onClick={() => p.onDaily(p.today)}>{ts.kind === 'play' ? `Resume · ${ts.short}` : 'Start the hunt'}</button></>}
+                : <><span className="t-stub-no">#{h.no}</span><button className="btn primary" onClick={() => p.onDaily(p.today)}>{ts.kind === 'play' ? `Resume · ${ts.short}` : 'Today’s Game'}</button></>}
             </div>
           </article>
         </section>
@@ -289,7 +290,7 @@ export default function Home(p: HomeProps) {
               <h2 className="t-title">Multiplayer Mode</h2>
               <p>Hide from your friend(s) starting from Tokyo, and taking it in turns to hide from the found locations.</p>
             </div>
-            <div className="t-stub"><button className="btn primary" onClick={p.onVersus}>Open a room</button></div>
+            <div className="t-stub"><button className="btn primary" onClick={p.onVersus}>Open a room</button><button className="btn join-btn" onClick={p.onVersus}>Join room</button></div>
           </article>
           <article className="ticket">
             <div className="t-body">

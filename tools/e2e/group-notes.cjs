@@ -15,17 +15,17 @@ const gotIt = async (P) => { for (let i = 0; i < 6 && await P.locator('.overlay'
   await A.getByRole('radio', { name: 'Group play' }).click();
   await A.screenshot({ path: OUT + 'g-setup.png' });
   await A.getByRole('button', { name: 'Create room' }).click();
-  await A.getByText('Gather your').waitFor({ timeout: 20000 });
+  await A.getByRole('heading', { name: /Waiting\s*Lobby/ }).waitFor({ timeout: 20000 });
   const code = new URL(A.url()).searchParams.get('room');
   for (const [P, n] of [[B, 'Ben'], [C, 'Cat']]) {
     await P.goto(BASE + '&room=' + code, { waitUntil: 'networkidle' });
-    await P.locator('#gn').fill(n); await P.getByRole('button', { name: 'Join room' }).click();
+    await P.locator('#gn').fill(n); await P.getByRole('button', { name: 'Join the lobby' }).click();
   }
-  await B.getByText('Waiting for').waitFor({ timeout: 20000 });
-  await A.getByRole('button', { name: 'Start with 3 players' }).waitFor({ timeout: 20000 });
+  await B.getByText('presses Ready').waitFor({ timeout: 20000 });
+  await A.getByRole('button', { name: 'Ready · start with 3' }).waitFor({ timeout: 20000 });
   await A.screenshot({ path: OUT + 'g-lobby-host.png' });
   await B.screenshot({ path: OUT + 'g-lobby-guest.png' });
-  await A.getByRole('button', { name: 'Start with 3 players' }).click();
+  await A.getByRole('button', { name: 'Ready · start with 3' }).click();
   await A.getByText('Your reach').waitFor({ timeout: 20000 });
   await B.getByText('is hiding').waitFor({ timeout: 20000 });
   await B.screenshot({ path: OUT + 'g-wait.png' });
@@ -36,8 +36,8 @@ const gotIt = async (P) => { for (let i = 0; i < 6 && await P.locator('.overlay'
   await B.waitForTimeout(2000); await C.waitForTimeout(1000);
   await gotIt(B); await gotIt(C);
   // notes: Ben writes, Cat sees, Cat edits, Ben sees, Ben deletes
-  const place = async (P, fx, fy) => { await P.locator('.note-btn:not(.tut-btn)').click(); const bx = await P.locator('.map').boundingBox(); await P.mouse.click(bx.width * fx, bx.height * fy); await P.locator('.note-card').waitFor(); };
-  const tapB = async (fx, fy) => { await B.locator('.note-btn:not(.tut-btn)').click(); const bx = await B.locator('.map').boundingBox(); await B.touchscreen.tap(bx.width * fx, bx.height * fy); await B.locator('.note-card').waitFor(); };
+  const place = async (P, fx, fy) => { await P.locator('.note-btn:not(.tut-btn):not(.act-btn)').click(); const bx = await P.locator('.map').boundingBox(); await P.mouse.click(bx.width * fx, bx.height * fy); await P.locator('.note-card').waitFor(); };
+  const tapB = async (fx, fy) => { await B.locator('.note-btn:not(.tut-btn):not(.act-btn)').click(); const bx = await B.locator('.map').boundingBox(); await B.touchscreen.tap(bx.width * fx, bx.height * fy); await B.locator('.note-card').waitFor(); };
   await tapB(0.6, 0.45);
   await B.locator('#nt-x').fill('Ben: try the coast');
   await B.getByRole('button', { name: 'Save note' }).click();
@@ -57,7 +57,7 @@ const gotIt = async (P) => { for (let i = 0; i < 6 && await P.locator('.overlay'
   console.log('N4 after delete C pins', await C.locator('.note-pin').count());
   // round ends: Ben gives up, Cat confirms
   B.on('dialog', (d) => d.accept());
-  await B.locator('.tab', { hasText: 'Log' }).click().catch(() => {});
+  await B.getByRole('button', { name: 'Activity' }).click();
   await B.getByRole('button', { name: /Give up/ }).first().click();
   await C.locator('.confirm').waitFor({ timeout: 15000 });
   await C.getByRole('button', { name: 'Yes', exact: true }).click();
