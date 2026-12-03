@@ -804,11 +804,14 @@ function HiderView({ e, match, priv, opponent, notice, status, onExit, onPlay, o
         <span className="role-pill"><Icon name="hide" size={14} /><span className="lbl">Hiding</span></span>
       </header>
       {priv && <HereSign s={S[priv.hide]} e={e} label="Your hiding spot" />}
-      <div className="legend glass">
+      <div className="map-side">
+        <div className="legend glass">
         <span><i style={{ background: '#e4f222', boxShadow: '0 0 0 2px #0c0a08' }} />{opponent}</span>
         <span><i style={{ background: '#0c0a08', boxShadow: '0 0 0 2px #e4f222' }} />You</span>
         <span><i style={{ background: '#0c0a08' }} />They suspect</span>
         <span><i style={{ background: '#d3d3d3' }} />Ruled out</span>
+      </div>
+        {notes.button}
       </div>
       {shown && <div className="toast" role="status">{shown}</div>}
 

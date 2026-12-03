@@ -109,16 +109,18 @@ export function useMapNotes(e: Engine, key: string, share?: NoteShare) {
     return best >= 0 ? { s: e.data.stations[best], km: bd } : null;
   }, [note?.id, note?.lat]);  // eslint-disable-line react-hooks/exhaustive-deps
 
-  const ui = (
-    <>
+  const button = (
       <button className={'note-btn glass' + (placing ? ' on' : '')} aria-pressed={placing} onClick={() => setPlacing(!placing)} title="Leave a note on the map">
         <Icon name="note" size={18} /><span className="lbl">{placing ? 'Cancel' : 'Note'}</span>{notes.length > 0 && !placing && <span className="badge">{notes.length}</span>}
       </button>
+  );
+  const ui = (
+    <>
       {placing && <div className="note-hint" role="status">Tap the map where you want your note</div>}
       {note && <NoteDialog note={note} near={near} shared={!!share} onSave={(text) => commit(note.id, text)} onDelete={() => { remove(note.id); setOpen(null); }} />}
     </>
   );
-  return { mapProps: { notes, placing, onPlace, onNote: (id: string) => { setPlacing(false); setOpen(id); } }, ui };
+  return { button, mapProps: { notes, placing, onPlace, onNote: (id: string) => { setPlacing(false); setOpen(id); } }, ui };
 }
 
 function NoteDialog({ note, near, shared, onSave, onDelete }: {

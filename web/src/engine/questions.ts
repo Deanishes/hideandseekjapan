@@ -1,6 +1,9 @@
 import { fmtKm, fmtTime, stDist, type GameData, type Station } from './data';
 import type { Tree } from './routing';
 
+/** station-name questions are cheap to answer but powerful, so they cost an hour */
+export const NAME_COST = 60;
+
 export type Category = 'radar' | 'thermo' | 'matching' | 'measuring' | 'transit' | 'photo' | 'name' | 'endgame';
 
 export const CATEGORIES: { id: Category; label: string; hint: string }[] = [
@@ -10,7 +13,7 @@ export const CATEGORIES: { id: Category; label: string; hint: string }[] = [
   { id: 'measuring', label: 'Closer than me?', hint: 'Closer to the sea, higher up, busier… splits Japan in two.' },
   { id: 'photo', label: 'Take a picture', hint: 'The hider sends you a photo. No names shown. Each kind once.' },
   { id: 'transit', label: 'Transit', hint: 'Which kinds of trains stop there, and how far by train?' },
-  { id: 'name', label: 'Station name', hint: 'Kanji in the name. Unlocks when 200 or fewer stations are left.' },
+  { id: 'name', label: 'Station name', hint: 'Kanji in the name. Unlocks when 200 or fewer stations are left. Each question costs 1 hour.' },
 ];
 
 export interface Question {
@@ -142,13 +145,13 @@ export function buildQuestions(ctx: AskContext): Question[] {
   for (const [k, mean] of KANJI) {
     qs.push({
       key: `kanji:${k}`, cat: 'name', group: `${k} · ${mean}`,
-      ask: `Does your station's Japanese name contain ${k} (“${mean}”)?`, cost: 10, draws: 1,
+      ask: `Does your station's Japanese name contain ${k} (“${mean}”)?`, cost: NAME_COST, draws: 1,
       answer: (s) => b(s.ja.includes(k)), say: yesNo,
     });
   }
   qs.push({
     key: `namelen:${H}`, cat: 'name', group: 'Longer name',
-    ask: `Is your station's Japanese name longer than mine (${here.ja}, ${[...here.ja].length} characters)?`, cost: 10, draws: 1,
+    ask: `Is your station's Japanese name longer than mine (${here.ja}, ${[...here.ja].length} characters)?`, cost: NAME_COST, draws: 1,
     answer: (s) => b([...s.ja].length > [...here.ja].length), say: yesNo,
   });
   return qs;

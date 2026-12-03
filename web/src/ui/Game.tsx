@@ -454,11 +454,14 @@ export default function Game({ engine: E, initial, slot, onExit, onNewPractice, 
       </header>
 
       <HereSign s={here} e={E} />
-      <div className="legend glass">
+      <div className="map-side">
+        <div className="legend glass">
         <span><i style={{ background: '#0c0a08' }} />Still possible</span>
         <span><i style={{ background: '#d3d3d3' }} />Ruled out</span>
         <span><i style={{ background: '#e4f222', boxShadow: '0 0 0 1px #0c0a08' }} />Targeted</span>
         <span><i style={{ background: '#e4f222', boxShadow: '0 0 0 2px #0c0a08' }} />You</span>
+      </div>
+        {notes.button}
       </div>
       {busy && <div className="toast" role="status">{remote?.pendingText ?? `Waiting for ${remote?.opponent}’s answer…`}</div>}
       {photoBusy && <div className="toast" role="status">The hider is taking a picture…</div>}
