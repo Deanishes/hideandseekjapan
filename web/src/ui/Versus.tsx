@@ -253,7 +253,7 @@ export default function Versus({ engine: E, onExit, initialCode }: { engine: Eng
               <button className="btn primary" onClick={() => {
                 const url = `${location.origin}${location.pathname}?room=${code}`;
                 if (navigator.share && matchMedia('(pointer: coarse)').matches) {
-                  navigator.share({ title: 'Hide and Seek Japan', text: `Join my 1v1 room ${code}`, url }).catch(() => {});
+                  navigator.share({ title: 'Daily Ticket: Hide and Seek in Japan', text: `Join my 1v1 room ${code}`, url }).catch(() => {});
                 } else {
                   navigator.clipboard?.writeText(url).then(() => setNotice('Link copied')).catch(() => setNotice(url));
                 }
@@ -437,7 +437,7 @@ function Setup({ self, onSelf, onCreate, onJoin, onExit }: { self: Player; onSel
     <div className="vs">
       <div className="wrap">
         <header className="topbar">
-          <div className="brand">Hide and Seek Japan</div>
+          <div className="brand">Daily Ticket: Hide and Seek in Japan</div>
           <button className="btn sm ghost" onClick={onExit}><Icon name="back" size={16} />Home</button>
         </header>
         <h1>1v1 online</h1>

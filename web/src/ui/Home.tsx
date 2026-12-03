@@ -108,7 +108,7 @@ function Info({ open, onClose, n }: { open: boolean; onClose: () => void; n: str
       onClick={(e) => { if (e.target === e.currentTarget) onClose(); }}>
       <div className="in">
         <header>
-          <h2 id="hx-info-title">About Hide and Seek Japan</h2>
+          <h2 id="hx-info-title">About Daily Ticket</h2>
           <button className="btn sm ghost icon-only" onClick={onClose} aria-label="Close"><Icon name="close" size={18} /></button>
         </header>
         <section>
@@ -137,7 +137,7 @@ function Info({ open, onClose, n }: { open: boolean; onClose: () => void; n: str
 function Top({ st, onInfo }: { st: number; onInfo: () => void }) {
   return (
     <header className="hx-top">
-      <div className="brand">Hide and Seek Japan</div>
+      <div className="brand">Daily Ticket: Hide and Seek in Japan</div>
       <div className="row">
         {st > 0 && <span className="hx-streak">{st}-day streak</span>}
         <button className="btn sm ghost" onClick={onInfo} aria-haspopup="dialog"><Icon name="info" size={16} />Info</button>
@@ -219,8 +219,8 @@ export default function Home(p: HomeProps) {
         <Info open={info} onClose={() => setInfo(false)} n={h.n} />
         <section className="hx-c-hero" aria-labelledby="hx-c-title">
           <div className="hx-c-copy">
-            <h1 id="hx-c-title">Your ticket is from Tokyo. The destination is a secret.</h1>
-            <p>Someone is hiding at one of {h.n} stations in Japan. Ask questions, ride the network and find them in as little game time as you can.</p>
+            <h1 id="hx-c-title">It&rsquo;s time to seek, your ticket starts in Tokyo</h1>
+            <p>Someone is hiding at one of {h.n} stations across Japan. Ask questions, ride the network and find them in as little game time as you can.</p>
           </div>
           <article ref={tilt} className="ticket main" aria-label={`Daily hunt ${h.no}: Tokyo to an unknown station`}>
             <div className="t-body">

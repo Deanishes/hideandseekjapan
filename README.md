@@ -1,4 +1,4 @@
-# Hide and Seek Japan
+# Daily Ticket: Hide and Seek in Japan
 
 A browser game of hide-and-seek on Japan's railways, played at https://hideandseekjapan.com.
 Someone is hiding at one of **8,971 stations**. Start at Tokyo, ask questions, take pictures
