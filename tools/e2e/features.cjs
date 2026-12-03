@@ -1,0 +1,182 @@
+// Share card, today's board, stamps, hider personality, trivia and regional chimes, on a fixed date
+// (6 Dec 2026, a day with a personality). The board uses the local relay only.
+const { chromium } = require('playwright');
+const mqtt = require(__dirname + '/../../web/node_modules/mqtt');
+const fs = require('fs');
+fs.mkdirSync(__dirname + '/shots', { recursive: true });
+const OUT = __dirname + '/shots/';
+const URL = 'http://localhost:4173/?broker=ws://localhost:8883';
+const DATE = '2026-12-06';
+const fail = (m) => { throw new Error(m); };
+// close card pop-ups (curses, vetoes) and first-time explanations
+async function clearPops(P) {
+  for (let i = 0; i < 8; i++) {
+    await P.waitForTimeout(400);
+    const ok = P.locator('.pop-wrap .btn, .overlay .btn.block').first();
+    if (!(await ok.count())) break;
+    await ok.click().catch(() => {});
+  }
+}
+
+function publishRetained(entries) {
+  return new Promise((res, rej) => {
+    const c = mqtt.connect('ws://localhost:8883');
+    c.on('error', rej);
+    c.on('connect', async () => {
+      for (const [id, body] of entries) await new Promise((r) => c.publish(`hide-and-seek-japan/v1/board/${DATE}/${id}`, body, { qos: 1, retain: true }, r));
+      c.end(false, {}, res);
+    });
+  });
+}
+
+(async () => {
+  const b = await chromium.launch();
+  const errs = [];
+  // clear the board for the day, then put other players (and junk) on it
+  const others = [
+    ['p_other01', JSON.stringify({ id: 'p_other01', name: 'Aki', color: '#3fa9f5', final: 200, asks: 6, rides: 3, at: 1 })],
+    ['p_other02', JSON.stringify({ id: 'p_other02', name: 'Ben', color: '#2fd18b', final: 4000, asks: 30, rides: 20, at: 2 })],
+    ['p_other03', JSON.stringify({ id: 'p_other03', name: 'Cat', color: '#ff7ac6', final: 3999, asks: 28, rides: 18, at: 3 })],
+    // junk: too fast, wrong id, bad JSON, a bidi-override name that is far too long
+    ['p_junk001', JSON.stringify({ id: 'p_junk001', name: 'Speedy', final: 3, asks: 1, rides: 1, at: 4 })],
+    ['p_junk002', JSON.stringify({ id: 'p_someone', name: 'Imposter', final: 500, asks: 1, rides: 1, at: 5 })],
+    ['p_junk003', '{not json'],
+    ['p_junk004', JSON.stringify({ id: 'p_junk004', name: '‮evil<b>name</b> that goes on and on and on', color: 'url(x)', final: 3000, asks: 9, rides: 4, at: 6 })],
+  ];
+  await publishRetained([['p_tester1', ''], ...others.map(([id]) => [id, '']), ...others]);
+
+  for (const [name, vp] of [['mob', { width: 390, height: 844 }], ['desk', { width: 1440, height: 900 }]]) {
+    const ctx = await b.newContext({ viewport: vp, deviceScaleFactor: 2, acceptDownloads: true });
+    await ctx.grantPermissions(['clipboard-read', 'clipboard-write'], { origin: 'http://localhost:4173' });
+    await ctx.clock.setFixedTime(new Date(DATE + 'T03:00:00Z'));
+    await ctx.addInitScript(() => {
+      try {
+        localStorage.setItem('hsj:tutorial:hidden', '1');
+        if (!localStorage.getItem('hsj:me')) localStorage.setItem('hsj:me', JSON.stringify({ id: 'p_tester1', name: 'Tester', color: '#ff6b4a' }));
+      } catch {}
+      // count the notes of every chime
+      window.__notes = [];
+      const C = window.AudioContext;
+      const orig = C.prototype.createOscillator;
+      C.prototype.createOscillator = function () {
+        const o = orig.call(this);
+        const set = o.frequency.setValueAtTime.bind(o.frequency);
+        o.frequency.setValueAtTime = (v, t) => { window.__notes.push(Math.round(v)); return set(v, t); };
+        return o;
+      };
+    });
+    const P = await ctx.newPage();
+    P.on('pageerror', (e) => errs.push(name + ' ' + e.message));
+    P.on('console', (m) => m.type() === 'error' && !/WebSocket|ERR_/.test(m.text()) && errs.push(name + ' ' + m.text()));
+    await P.goto(URL, { waitUntil: 'networkidle' });
+    // home: today's hider on the ticket, and the Stamps button
+    const pl = await P.locator('.t-persona').innerText();
+    console.log(name, 'ticket:', pl.replace(/\n/g, ' '));
+    if (!/Today’s hider: The /.test(pl)) fail('no personality on the ticket');
+    await P.locator('.ticket.main').screenshot({ path: `${OUT}feat-ticket-${name}.png` });
+    await P.screenshot({ path: `${OUT}feat-home-${name}.png` });
+
+    // play today's game
+    await P.getByRole('button', { name: /Today’s Game/ }).click();
+    await P.locator('.cd').waitFor();
+    await P.locator('.cd').waitFor({ state: 'detached', timeout: 15000 });
+    // the personality chip opens its clue
+    await P.locator('.fx.persona').click();
+    await P.locator('.persona-clue').waitFor();
+    await P.screenshot({ path: `${OUT}feat-clue-${name}.png` });
+    await P.locator('.persona-clue .x').click();
+    // two questions (for the squares on the ticket)
+    for (let q = 0; q < 2; q++) {
+      // any question that can be asked now (a curse may lock a category)
+      for (let c = 0; c < 6 && !(await P.locator('.strip .tile:not(.dim)').count()); c++) await P.locator('.cat').nth(c).click();
+      await P.locator('.strip .tile:not(.dim)').first().click();
+      await P.getByRole('button', { name: /^Ask ·/ }).click();
+      await P.locator('.answer-a').waitFor();
+      await clearPops(P);
+      if (await P.locator('.focus .x').count()) await P.locator('.focus .x').first().click();
+    }
+    // ride somewhere else first: a new stamp, trivia and a chime
+    const g = await P.evaluate((d) => JSON.parse(localStorage.getItem('hsj:game:daily:' + d)), DATE);
+    if (!g.persona) fail('no personality in the saved game');
+    const stations = await P.evaluate(async () => (await (await fetch('data/stations.json')).json()).map((s) => ({ id: s.id, en: s.en, ja: s.ja })));
+    const hideSt = stations.find((s) => s.id === g.hide);
+    console.log(name, 'persona', g.persona, 'hide', hideSt.en);
+    await clearPops(P);
+    await P.getByRole('tab', { name: 'Ride' }).click();
+    let first = P.locator('.tile.dest').first();
+    if ((await first.innerText()).includes(hideSt.en)) first = P.locator('.tile.dest').nth(1);
+    await first.click();
+    await P.evaluate(() => { window.__notes = []; });
+    await P.getByRole('button', { name: /^Ride ·/ }).click();
+    await P.locator('.arrive').waitFor({ timeout: 20000 });
+    await P.waitForTimeout(700);
+    const arr = await P.locator('.arrive').innerText();
+    console.log(name, 'arrival:', arr.replace(/\n/g, ' | '));
+    if (!(await P.locator('.arrive .arrive-stamp').count())) fail('no new stamp on arrival');
+    await P.screenshot({ path: `${OUT}feat-arrive-${name}.png` });
+    const notes1 = await P.evaluate(() => window.__notes.slice());
+    console.log(name, 'chime notes', notes1.length, notes1.slice(0, 8).join(' '));
+    if (notes1.length < 10) fail('regional chime did not play');
+    // ride to the hiding spot (cheat for the test)
+    await P.getByRole('tab', { name: 'Ride' }).click();
+    await P.locator('.search').fill(hideSt.en);
+    await P.locator('.tile.dest', { hasText: hideSt.en }).first().click();
+    await P.getByRole('button', { name: /^Ride ·/ }).click();
+    await P.locator('#end-title').waitFor({ timeout: 30000 });
+    await P.waitForTimeout(800);
+    const end = await P.locator('.modal').innerText();
+    if (!end.includes('found stamp')) fail('no found stamp on the end card');
+    await P.screenshot({ path: `${OUT}feat-end-${name}.png` });
+    // copy text: emoji summary with the link, no hiding station
+    await P.getByRole('button', { name: /Copy text/ }).click();
+    const txt = await P.evaluate(() => navigator.clipboard.readText());
+    console.log(name, 'copied:\n' + txt);
+    if (!txt.includes('hideandseekjapan.com') || txt.includes(hideSt.en) || txt.includes(hideSt.ja)) fail('bad share text');
+    if (!/🟨|⬛/.test(txt) || !txt.includes('🚃')) fail('share text has no squares or rides');
+    // share: no Web Share with files in headless Chromium, so the PNG downloads
+    const [dl] = await Promise.all([P.waitForEvent('download'), P.getByRole('button', { name: /^Share$/ }).click()]);
+    await dl.saveAs(`${OUT}feat-share-ticket-${name}.png`);
+    const size = fs.statSync(`${OUT}feat-share-ticket-${name}.png`).size;
+    console.log(name, 'ticket png', dl.suggestedFilename(), size, 'bytes');
+    if (size < 20000) fail('ticket image too small');
+
+    // today's board: opt in, post, see the share beaten
+    await P.getByRole('button', { name: /Today’s board/ }).click();
+    await P.locator('.lb-list li').first().waitFor({ timeout: 15000 });
+    if (name === 'mob') {
+      await P.locator('#lb-name').fill('  Tester‮  ');
+      await P.getByRole('button', { name: /^Post$/ }).click();
+      await P.locator('.lb-posted').waitFor();
+    }
+    await P.waitForTimeout(2500);
+    const rows = await P.locator('.lb-list li').allInnerTexts();
+    const pct = await P.locator('.lb-pct').innerText().catch(() => '');
+    console.log(name, 'board:', rows.map((r) => r.replace(/\s+/g, ' ')), pct);
+    if (rows.some((r) => /Speedy|Imposter/.test(r))) fail('junk entry shown');
+    if (!rows.some((r) => /Tester \(you\)/.test(r))) fail('own entry missing');
+    if (!rows.some((r) => /evil<b>name/.test(r))) fail('long name entry missing (should be cleaned, not dropped)');
+    if (rows.some((r) => /‮/.test(r))) fail('bidi override not stripped');
+    if (!/You beat \d+%/.test(pct)) fail('no percentage');
+    await P.locator('.lb').scrollIntoViewIfNeeded();
+    await P.screenshot({ path: `${OUT}feat-board-${name}.png` });
+    await P.locator('.modal').screenshot({ path: `${OUT}feat-endcard-${name}.png` });
+
+    // stamp book from the home screen
+    await P.getByRole('button', { name: /^Home$/ }).click();
+    await P.locator('.hx-stampbar').click();
+    await P.locator('.sb-stamp').first().waitFor();
+    const n = await P.locator('.sb-stamp').count();
+    const sum = await P.locator('.sb-sum').innerText();
+    console.log(name, 'stamp book:', n, 'stamps ·', sum);
+    if (n !== 2 || !sum.includes('1 found')) fail('stamp book should hold 2 stamps, 1 found');
+    await P.screenshot({ path: `${OUT}feat-stamps-${name}.png` });
+    await P.locator('.sb-prefs li.has').first().screenshot({ path: `${OUT}feat-stamps-${name}-row.png` });
+    const ov = await P.evaluate(() => document.documentElement.scrollWidth > innerWidth);
+    if (ov) fail('stamp book overflows');
+    await ctx.close();
+  }
+  // a different region plays a different melody
+  console.log('errors', errs);
+  if (errs.length) fail('page errors');
+  await b.close();
+})().catch((e) => { console.error(e); process.exit(1); });

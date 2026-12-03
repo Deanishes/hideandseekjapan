@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { CARD_INFO, SEEKER_INFO, cardsOffered, type CardKind, type SeekerKind } from '../engine/cards';
 import { fmtKm, fmtTime, stDist, type Station } from '../engine/data';
-import { MEDALS, MEDAL_LIMITS, MEDAL_NAME, medalFor, perfectTime, type Medal,
+import { MEDALS, MEDAL_LIMITS, MEDAL_NAME, jstDateKey, medalFor, perfectTime, type Medal,
   ask, askContext, askPhoto, availability, bonusMinutes, cardBonus, powerBlock, dailyNumber, finalTime, giveUp, letterQuestions, photoUsed, playPower, playSplit, preview, questionCost,
   lineRidesUsed, ride, rideMinutes, splitPlan, thermoUsed, windowSweep, ENDGAME_AT, PHOTO_COST, PHOTO_INFO, PHOTO_KINDS, POWER_UNLOCK,
   type Engine, type GameState, type LogEntry, type Photo, type PhotoKind,
@@ -10,7 +10,13 @@ import { fetchPhoto } from '../engine/photo';
 import { CATEGORIES, LINE_RIDE_USES, THERMO_USES, buildQuestions, categoryLocked, type Category, type Question } from '../engine/questions';
 import { cityName, cityOf } from '../engine/city';
 import { journeyTo, shortestTree } from '../engine/routing';
-import { saveDaily, saveGame, streak } from '../storage';
+import { dailyResults, saveDaily, saveGame, streak } from '../storage';
+import { addStamp, stamps, type StampKind } from '../stamps';
+import { triviaFor, type Trivia } from '../engine/trivia';
+import { PERSONAS } from '../engine/persona';
+import StampArt from './Stamp';
+import TodaysBoard from './Board';
+import { shareImage, shareInfo, shareText } from './share';
 import Icon from './Icon';
 import { useActivity } from './Activity';
 import { useCardPops } from './CardPop';
@@ -85,6 +91,16 @@ type Tab = 'ask' | 'ride' | 'powers' | 'final';
 type FinalSub = 'window' | 'letters' | 'split';
 type Explain = { kind: 'hider'; card: CardKind; blocked?: boolean } | { kind: 'power'; card: SeekerKind };
 interface Answer { title: string; a: string; cls: 'yes' | 'no' | 'veto' | 'photo'; sub: string; rewards: SeekerKind[]; lost: number; photo?: Photo }
+
+/** the chime for arriving at a station: its region's melody, played the way of the line you came in on */
+export function chimeFor(e: Engine, to: number, legs?: { line: number }[]): { region: number; line: number } {
+  const s = e.data.stations[to];
+  const last = [...(legs ?? [])].reverse().find((l) => l.line >= 0);
+  return { region: e.data.meta.prefs[s.pref]?.region ?? 2, line: last?.line ?? s.lines[0] ?? 0 };
+}
+
+/** an arrival: a line of trivia, and the stamp collected if it is new */
+export interface Arrival { id: number; trivia: Trivia; stamp: { first: boolean; kind: StampKind } | null; key: number }
 
 const CAT_ICON: Record<Category, string> = { radar: 'radar', thermo: 'thermo', matching: 'match', measuring: 'measure', transit: 'train', photo: 'camera', city: 'city', name: 'kanji', endgame: 'target' };
 const PHOTO_ICON: Record<PhotoKind, string> = { area: 'image', station: 'eye', statue: 'statue', mountain: 'mountain', shrine: 'torii', castle: 'castle', bridge: 'bridge' };
@@ -205,6 +221,8 @@ export default function Game({ engine: E, initial, slot, onExit, onNewPractice, 
   const [photoSel, setPhotoSel] = useState<PhotoKind | null>(null);
   const [photoBusy, setPhotoBusy] = useState(false);
   const [anim, setAnim] = useState<RideAnim | null>(null);
+  const [arrival, setArrival] = useState<Arrival | null>(null);
+  const [clue, setClue] = useState(false);
   const S = E.data.stations;
   const here = S[g.here];
   const ended = g.status !== 'playing';
@@ -215,6 +233,12 @@ export default function Game({ engine: E, initial, slot, onExit, onNewPractice, 
     const t = setTimeout(() => setToast(null), 3200);
     return () => clearTimeout(t);
   }, [toast]);
+
+  useEffect(() => {
+    if (!arrival) return;
+    const t = setTimeout(() => setArrival(null), arrival.stamp ? 10000 : 8000);
+    return () => clearTimeout(t);
+  }, [arrival]);
 
   const tree = useMemo(() => shortestTree(E.net, g.here), [E, g.here]);
   const ctx = useMemo(() => askContext(E, g, tree), [E, g, tree]);
@@ -331,7 +355,13 @@ export default function Game({ engine: E, initial, slot, onExit, onNewPractice, 
         setFocus({ lat: (Math.min(...la) + Math.max(...la)) / 2, lon: (Math.min(...lo) + Math.max(...lo)) / 2, zoom: Math.max(4, Math.min(12, Math.log2(360 / span) - 1)) });
         const ms = Math.max(600, ((l.minutes + (l.extra ?? 0) - (l.saved ?? 0)) / 60) * 2000);
         setAnim({ path, ms, key: g.log.length });
-        setTimeout(playArrive, ms);
+        const chime = chimeFor(E, l.to, l.legs);
+        setTimeout(() => playArrive(chime), ms);
+        // a stamp for every station you ride to (the found stamp where you catch the hider), and a line of trivia
+        const foundHere = fresh.some((f) => f.t === 'found' && f.at === l.to);
+        const st = addStamp(l.to, foundHere ? 'found' : 'visit');
+        const arr: Arrival = { id: l.to, trivia: triviaFor(E.data, l.to), stamp: st, key: g.log.length };
+        setTimeout(() => setArrival(arr), Math.min(ms, 4000));
         if (g.status === 'playing') {
           const bits = [`${S[l.to].en}: nobody here`];
           if (l.swept) bits.push(`${l.swept} more ruled out from the window`);
@@ -511,6 +541,11 @@ export default function Game({ engine: E, initial, slot, onExit, onNewPractice, 
         <div className="spacer" />
         {remote && <span className="role-pill" title={`You are seeking ${remote.opponent}`}><Icon name="search" size={14} /><span className="lbl">Seeking {remote.opponent}</span></span>}
         <div className="chips">
+          {g.persona && !remote && (
+            <button className={'fx persona' + (clue ? ' on' : '')} aria-expanded={clue} onClick={() => setClue(!clue)} title={`Today’s hider: ${PERSONAS[g.persona].name}`}>
+              <Icon name={PERSONAS[g.persona].icon} size={14} /><span className="lbl">{PERSONAS[g.persona].name.replace('The ', '')}</span>
+            </button>
+          )}
           {g.endgame && !ended && <span className="fx final"><Icon name="target" size={14} /><span className="lbl">Final<span className="lbl-x"> approach</span></span></span>}
           {g.curse && <span className="fx bad" title={CARD_INFO[g.curse].text}><Icon name={HIDER_ICON[g.curse]} size={14} /><span className="lbl">{CARD_INFO[g.curse].name}</span></span>}
           {amnesiaOn && <span className="fx bad" title={CARD_INFO.amnesia.text}><Icon name="amnesia" size={14} /><span className="lbl">Amnesia</span></span>}
@@ -525,6 +560,14 @@ export default function Game({ engine: E, initial, slot, onExit, onNewPractice, 
       </header>
 
       <HereSign s={here} e={E} />
+      {clue && g.persona && (
+        <div className="persona-clue glass" role="note">
+          <div className="kicker"><Icon name={PERSONAS[g.persona].icon} size={14} />The hider · {PERSONAS[g.persona].name}</div>
+          <p>{PERSONAS[g.persona].clue}</p>
+          <button className="x" onClick={() => setClue(false)} aria-label="Close"><Icon name="close" size={16} /></button>
+        </div>
+      )}
+      {arrival && !clue && <ArrivalCard a={arrival} e={E} onClose={() => setArrival(null)} />}
       <div className="map-side">
         <div className="legend glass">
         <span><i style={{ background: 'var(--ink)' }} />Still possible</span>
@@ -1044,8 +1087,21 @@ function EndCard({ g, e, bonus, onClose, onExit, onNewPractice }: { g: GameState
   const title = g.mode === 'daily' ? `Daily hunt #${dailyNumber(dateKey)}` : `Practice · ${g.difficulty}`;
   const perfect = perfectTime(e, g);
   const medal = found ? medalFor(finalTime(g), perfect) : null;
-  const share = `🚄 Kakurenbo Express · ${title}\n${found ? `${MEDAL_EMOJI[medal!]} ${MEDAL_NAME[medal!]}: found ${hide.en} (${hide.ja}) in ${fmtTime(finalTime(g))}` : 'Gave up'}\n❓ ${asks} questions · 🚃 ${rides} rides`;
+  const info = shareInfo(g, S[g.start], finalTime(g), medal);
   const [copied, setCopied] = useState(false);
+  const [shared, setShared] = useState<string | null>(null);
+  const doShare = () => {
+    setShared('Making the ticket…');
+    shareImage(info).then((r) => setShared(r === 'shared' ? 'Shared' : r === 'downloaded' ? 'Saved the image' : null)).catch(() => setShared('Could not make the image'));
+  };
+  const copy = () => {
+    const t = shareText(info);
+    (navigator.clipboard?.writeText(t) ?? Promise.reject()).then(() => setCopied(true)).catch(() => { prompt('Copy your result:', t); });
+  };
+  const daily = g.mode === 'daily';
+  // only the first attempt goes on the board
+  const first = daily ? dailyResults()[dateKey] : undefined;
+  const stamp = stamps()[g.hide];
   return (
     <div className="overlay" role="dialog" aria-modal="true" aria-labelledby="end-title">
       <div className="modal">
@@ -1069,6 +1125,12 @@ function EndCard({ g, e, bonus, onClose, onExit, onNewPractice }: { g: GameState
             <div><b>{rides}</b><span>rides</span></div>
             <div><b>{fmtKm(stDist(S[g.start], hide))}</b><span>from start</span></div>
           </div>
+          <div className="row share-row" style={{ marginBottom: 10 }}>
+            <button className="btn primary" onClick={doShare}><Icon name="share" size={18} />Share</button>
+            <button className="btn" onClick={copy}><Icon name={copied ? 'check' : 'copy'} size={18} />{copied ? 'Copied!' : 'Copy text'}</button>
+            {onNewPractice && <button className="btn" onClick={onNewPractice}>New practice hunt</button>}
+          </div>
+          {shared && <p className="small muted" role="status" style={{ margin: '-2px 0 10px' }}>{shared}</p>}
           <div className="medal-scale" aria-label="Medal times for this hunt">
             <div className="micro">Perfect time {fmtTime(perfect)}: the fastest train ride from {S[g.start].en} to {hide.en}</div>
             <ul>
@@ -1082,12 +1144,13 @@ function EndCard({ g, e, bonus, onClose, onExit, onNewPractice }: { g: GameState
             </ul>
           </div>
           {g.mode === 'daily' && <p className="small">Streak: {streak(dateKey)} day(s). The next daily hunt starts at midnight Japan time. Only your first attempt counts.</p>}
-          <div className="row" style={{ marginBottom: 10 }}>
-            <button className="btn primary" onClick={() => { navigator.clipboard?.writeText(share).then(() => setCopied(true)).catch(() => {}); }}>
-              <Icon name={copied ? 'check' : 'share'} size={18} />{copied ? 'Copied!' : 'Share result'}
-            </button>
-            {onNewPractice && <button className="btn" onClick={onNewPractice}>New practice hunt</button>}
-          </div>
+          {found && stamp?.f && (
+            <div className="end-stamp">
+              <StampArt d={e.data} s={hide} stamp={stamp} size={72} />
+              <span className="small">Your <b>stamp book</b> has the 発見 found stamp for {hide.en}{stamp.f === jstDateKey() ? ', collected today' : ''}.</span>
+            </div>
+          )}
+          {daily && <TodaysBoard date={dateKey} perfect={perfect} isToday={dateKey === jstDateKey()} mine={first?.found ? { final: first.final, asks: first.asks, rides: first.rides } : null} />}
           <div className="row">
             <button className="btn ghost" onClick={onClose}><Icon name="map" size={18} />Look at the map</button>
             <button className="btn ghost" onClick={onExit}><Icon name="home" size={18} />Home</button>
@@ -1095,6 +1158,25 @@ function EndCard({ g, e, bonus, onClose, onExit, onNewPractice }: { g: GameState
         </div>
       </div>
     </div>
+  );
+}
+
+/** the small card after arriving somewhere: a new stamp, and a line of trivia */
+function ArrivalCard({ a, e, onClose }: { a: Arrival; e: Engine; onClose: () => void }) {
+  const s = e.data.stations[a.id];
+  const st = a.stamp ? stamps()[a.id] : undefined;
+  return (
+    <aside key={a.key} className={'arrive glass' + (a.stamp ? ' has-stamp' : '')} aria-live="polite">
+      {a.stamp && st && (
+        <div className="arrive-stamp">
+          <StampArt d={e.data} s={s} stamp={st} size={64} />
+          <span><b>{a.stamp.kind === 'found' ? 'Found stamp!' : 'New stamp'}</b><span className="muted"> {a.stamp.first ? 'added to your stamp book' : 'mark added'}</span></span>
+        </div>
+      )}
+      <p className="arrive-fact"><span className="muted">{a.trivia.pref} · </span>{a.trivia.fact}</p>
+      {a.trivia.station && <p className="arrive-st">{s.en}: {a.trivia.station}</p>}
+      <button className="x" onClick={onClose} aria-label="Close"><Icon name="close" size={14} /></button>
+    </aside>
   );
 }
 
@@ -1155,7 +1237,6 @@ export function TurnClock({ turn, label }: { turn: { left: number; paused: boole
   );
 }
 
-const MEDAL_EMOJI = { conductor: '🎫', gold: '🥇', silver: '🥈', bronze: '🥉' } as const;
 /** single player: the medal for the final time */
 export function MedalBadge({ medal, small }: { medal: Medal; small?: boolean }) {
   return <span className={'medal ' + medal + (small ? ' sm' : '')}><i className={'medal-dot ' + medal} aria-hidden="true" />{MEDAL_NAME[medal]}</span>;

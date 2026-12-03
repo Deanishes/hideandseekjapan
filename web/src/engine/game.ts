@@ -5,6 +5,7 @@ import { cardsOffered,
 import { stDist, type GameData, type Station } from './data';
 import { LINE_RIDE_USES, THERMO_USES, buildQuestions, categoryLocked, type AskContext, type Category, type Question } from './questions';
 import { Rng, hashSeed } from './rng';
+import { dailyPersona, personaPool, practicePersona, type PersonaId } from './persona';
 import { journeyTo, shortestTree, type Journey, type Network, type Tree } from './routing';
 
 export type GameMode = 'daily' | 'practice' | 'versus';
@@ -95,6 +96,8 @@ export interface GameState {
   qBonus?: number;
   /** multiplayer: cards drawn together, waiting for the hider to keep one */
   picks?: CardKind[][];
+  /** the computer hider's personality (daily from PERSONA_EPOCH, and practice) */
+  persona?: PersonaId;
   status: 'playing' | 'found' | 'gaveup';
 }
 
@@ -143,8 +146,11 @@ export function newGame(data: GameData, mode: GameMode, difficulty: Difficulty, 
   const randomStart = rng.pick(hubs);
   const start = mode === 'daily' ? tokyoStation(data) : randomStart;
   const pool = data.playable.filter((id) => (S[id].pax ?? 0) >= POOLS[difficulty] && id !== start && stDist(S[id], S[start]) >= 30);
-  const hide = rng.pick(pool);
-  const deck = rng.shuffle([...DECK]);
+  // the computer hider's personality narrows the pool (dailies before PERSONA_EPOCH have none: same spot as before)
+  const persona = mode === 'daily' ? dailyPersona(seedKey.replace('daily:', '')) : mode === 'practice' ? practicePersona(seedKey) : null;
+  const hide = rng.pick(personaPool(pool, S, persona));
+  // the Trickster carries an extra Veto and an extra Amnesia
+  const deck = rng.shuffle<CardKind>(persona === 'trickster' ? [...DECK, 'veto', 'amnesia'] : [...DECK]);
   const seekerDeck = rng.shuffle([...SEEKER_DECK]);
   return {
     v: 2, mode, difficulty, seedKey, start, hide, here: start, rideFrom: null, time: 0,
@@ -154,6 +160,7 @@ export function newGame(data: GameData, mode: GameMode, difficulty: Difficulty, 
     rng: rng.state, deck, discard: [], hand: [], curse: null, amnesia: null, vetoLock: {},
     seekerDeck, seekerHand: [], effects: { express: false, freeAsk: false, shield: false },
     endgame: false, splitUsed: false,
+    ...(persona ? { persona } : {}),
     status: 'playing',
   };
 }
@@ -384,7 +391,9 @@ function drawCards(g: GameState, n: number, rng: Rng, out: LogEntry[]) {
   }
   // the computer hider keeps one card too: a curse it can play right now, else the most valuable card
   const playable = (c: CardKind) => CARD_INFO[c].type === 'curse' && (c === 'amnesia' ? !g.amnesia || g.qCount >= g.amnesia.until : !g.curse);
-  let pick = drawn.findIndex(playable);
+  // (the Trickster first makes sure it holds a Veto)
+  let pick = g.persona === 'trickster' && !g.hand.includes('veto') ? drawn.indexOf('veto') : -1;
+  if (pick < 0) pick = drawn.findIndex(playable);
   if (pick < 0) {
     pick = 0;
     for (let i = 1; i < drawn.length; i++) if (cardValue(drawn[i]) > cardValue(drawn[pick])) pick = i;
@@ -462,7 +471,9 @@ export function ask(e: Engine, g0: GameState, q: Question): AskResult {
   g.qCount += 1;
   // hider's veto: used when the answer would cut deep, or would nearly end the hunt
   const vi = g.mode === 'versus' ? -1 : g.hand.indexOf('veto');
-  const autoVeto = vi >= 0 && removed > 0 && (keep.length <= 3 || removed / before >= 0.7);
+  // the Trickster vetoes much earlier
+  const trick = g.persona === 'trickster';
+  const autoVeto = vi >= 0 && removed > 0 && (keep.length <= (trick ? 8 : 3) || removed / before >= (trick ? 0.5 : 0.7));
   if (autoVeto || (g.mode === 'versus' && g.vetoArmed)) {
     if (autoVeto) {
       g.hand.splice(vi, 1);

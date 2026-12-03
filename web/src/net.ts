@@ -12,7 +12,7 @@ const DEFAULT_BROKERS = [
   'wss://test.mosquitto.org:8081/mqtt',
 ];
 
-function brokers(): string[] {
+export function brokers(): string[] {
   try {
     const q = new URLSearchParams(location.search).get('broker');
     if (q) return q.split(',');
@@ -20,7 +20,7 @@ function brokers(): string[] {
   return DEFAULT_BROKERS;
 }
 
-const PREFIX = 'hide-and-seek-japan/v1/';
+export const PREFIX = 'hide-and-seek-japan/v1/';
 
 export interface RoomHandlers<S, A> {
   onState: (s: S) => void;

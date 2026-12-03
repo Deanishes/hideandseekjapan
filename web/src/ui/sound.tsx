@@ -1,7 +1,7 @@
 import { useState } from 'react';
 import Icon from './Icon';
 
-// Small synthesised sound effects (no audio files): a card flick and a two-note station chime.
+// Small synthesised sound effects (no audio files): a card flick and regional station chimes.
 const KEY = 'hsj:sound';
 let ctx: AudioContext | null = null;
 
@@ -53,14 +53,45 @@ export function playCard() {
   tone(a, 620, t + 0.03, 0.16, 0.045, 'triangle', 930);
 }
 
-/** arriving at a station: a two-note platform chime */
-export function playArrive() {
+/** a soft bell voice: a sine with a quiet octave and a faint inharmonic shimmer */
+function bell(a: AudioContext, freq: number, at: number, len: number, vol: number, type: OscillatorType = 'sine') {
+  tone(a, freq, at, len, vol, type);
+  tone(a, freq * 2, at, len * 0.6, vol * 0.18);
+  tone(a, freq * 2.76, at, len * 0.3, vol * 0.05);
+}
+
+/** short departure-melody style motifs, one per region (semitones above the region's base note) */
+export const CHIMES: { base: number; beat: number; notes: number[]; type: OscillatorType }[] = [
+  /* Hokkaido */ { base: 698.5, beat: 0.2, notes: [0, 4, 7, 12, 7], type: 'sine' },
+  /* Tohoku */ { base: 659.3, beat: 0.17, notes: [7, 4, 2, 0, 2, 4], type: 'sine' },
+  /* Kanto */ { base: 784, beat: 0.13, notes: [0, 2, 4, 7, 4, 9, 7], type: 'triangle' },
+  /* Chubu */ { base: 587.3, beat: 0.16, notes: [12, 9, 7, 9, 4, 7], type: 'sine' },
+  /* Kansai */ { base: 740, beat: 0.12, notes: [0, 5, 9, 12, 9, 5, 7], type: 'triangle' },
+  /* Chugoku */ { base: 622.3, beat: 0.16, notes: [4, 7, 9, 7, 4, 2, 4], type: 'sine' },
+  /* Shikoku */ { base: 830.6, beat: 0.18, notes: [0, 2, 7, 9, 12], type: 'sine' },
+  /* Kyushu */ { base: 554.4, beat: 0.14, notes: [9, 7, 4, 7, 9, 12, 14], type: 'triangle' },
+];
+/** each line plays its region's motif a little differently: shifted, and faster or slower */
+const LINE_VARIANT = [{ shift: 0, pace: 1 }, { shift: 2, pace: 0.9 }, { shift: -3, pace: 1.12 }];
+
+/** arriving at a station: a short platform melody for its region (and line); the default is the old two-note chime */
+export function playArrive(where?: { region?: number; line?: number }) {
   const a = audio();
   if (!a) return;
   const t = a.currentTime + 0.01;
-  tone(a, 1046.5, t, 0.45, 0.045);
-  tone(a, 1318.5, t + 0.16, 0.6, 0.04);
-  tone(a, 2093, t, 0.25, 0.008);
+  const c = where?.region != null ? CHIMES[where.region] : undefined;
+  if (!c) {
+    tone(a, 1046.5, t, 0.45, 0.045);
+    tone(a, 1318.5, t + 0.16, 0.6, 0.04);
+    tone(a, 2093, t, 0.25, 0.008);
+    return;
+  }
+  const v = LINE_VARIANT[Math.abs(where?.line ?? 0) % LINE_VARIANT.length];
+  const beat = c.beat * v.pace;
+  c.notes.forEach((n, i) => {
+    const last = i === c.notes.length - 1;
+    bell(a, c.base * 2 ** ((n + v.shift) / 12), t + i * beat, last ? 0.7 : beat * 2.2, last ? 0.03 : 0.026, c.type);
+  });
 }
 
 export function SoundToggle() {

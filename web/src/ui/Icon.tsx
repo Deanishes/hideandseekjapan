@@ -1,5 +1,7 @@
 // Minimal stroke icon set (24x24, 2px stroke, round caps) in the style of Lucide.
-const P: Record<string, string> = {
+export const ICON_PATHS: Record<string, string> = {
+  wave: 'M2 8c2-2 4-2 6 0s4 2 6 0 4-2 6 0M2 13c2-2 4-2 6 0s4 2 6 0 4-2 6 0M2 18c2-2 4-2 6 0s4 2 6 0 4-2 6 0',
+  stamp: 'M9 3h6v5l3 3v3H6v-3l3-3zM5 17h14v3H5z',
   back: 'M15 18l-6-6 6-6',
   sakura: 'M12.0 9.4C8.8 7.4 8.4 4.0 10.4 2.4L12.0 3.6L13.6 2.4C15.6 4.0 15.2 7.4 12.0 9.4zM14.5 11.2C15.4 7.5 18.5 6.1 20.6 7.5L20.0 9.4L21.6 10.6C20.7 13.0 17.4 13.6 14.5 11.2zM13.5 14.1C17.3 13.8 19.6 16.4 18.9 18.8L16.9 18.8L16.3 20.7C13.8 20.6 12.1 17.6 13.5 14.1zM10.5 14.1C11.9 17.6 10.2 20.6 7.7 20.7L7.1 18.8L5.1 18.8C4.4 16.4 6.7 13.8 10.5 14.1zM9.5 11.2C6.6 13.6 3.3 13.0 2.4 10.6L4.0 9.4L3.4 7.5C5.5 6.1 8.6 7.5 9.5 11.2zM12 12m-1 0a1 1 0 1 0 2 0a1 1 0 1 0-2 0',
   fuji: 'M2 20l7-12h6l7 12zM9 8l1.5 3L12 9.5l1.5 1.5L15 8',
@@ -72,7 +74,7 @@ const P: Record<string, string> = {
 };
 
 export default function Icon({ name, size = 20, className, title }: { name: string; size?: number; className?: string; title?: string }) {
-  const d = P[name] ?? P.info;
+  const d = ICON_PATHS[name] ?? ICON_PATHS.info;
   return (
     <svg
       className={className}

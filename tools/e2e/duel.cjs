@@ -94,6 +94,11 @@ const BASE = 'http://localhost:4173/?broker=ws://localhost:8883';
   await B.getByRole('button', { name: /^Ride ·/ }).click();
   await B.getByText('hid for').waitFor({ timeout: 20000 });
   await A.getByText('hid for').waitFor({ timeout: 20000 });
+  // stamps in multiplayer: the hider gets the 潜伏 hid stamp, the seeker the 発見 found stamp
+  const stA = await A.evaluate((h) => JSON.parse(localStorage.getItem('hsj:stamps') || '{}')[h], hide);
+  const stB = await B.evaluate((h) => JSON.parse(localStorage.getItem('hsj:stamps') || '{}')[h], hide);
+  console.log('stamps A', stA, 'B', stB);
+  if (!stA?.h || !stB?.f) throw new Error('multiplayer stamps missing');
   await A.screenshot({ path: OUT + 'vs-roundend-A.png' });
   await B.screenshot({ path: OUT + 'vs-roundend-B.png' });
   await B.getByRole('button', { name: /Choose my hiding spot/ }).click();

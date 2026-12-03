@@ -6,8 +6,9 @@ import { clearGame, loadGame } from './storage';
 import Game from './ui/Game';
 import Home from './ui/Home';
 import Versus from './ui/Versus';
+import StampBook from './ui/StampBook';
 
-type Screen = { kind: 'home' } | { kind: 'game'; slot: string; state: GameState } | { kind: 'versus'; code: string | null };
+type Screen = { kind: 'home' } | { kind: 'game'; slot: string; state: GameState } | { kind: 'versus'; code: string | null } | { kind: 'stamps' };
 
 function roomFromUrl(): string | null {
   try {
@@ -52,6 +53,7 @@ export default function App() {
     force((x) => x + 1);
   };
 
+  if (screen.kind === 'stamps') return <StampBook engine={engine} onExit={exit} />;
   if (screen.kind === 'versus') return <Versus engine={engine} initialCode={screen.code} onExit={exit} />;
   if (screen.kind === 'game') {
     return (
@@ -75,6 +77,7 @@ export default function App() {
       onPractice={startPractice}
       onResumePractice={() => practiceSaved && setScreen({ kind: 'game', slot: 'practice', state: practiceSaved })}
       onVersus={() => setScreen({ kind: 'versus', code: null })}
+      onStamps={() => setScreen({ kind: 'stamps' })}
     />
   );
 }

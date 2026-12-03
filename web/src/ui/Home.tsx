@@ -6,6 +6,8 @@ import { dailyResults, loadGame, streak } from '../storage';
 import Icon from './Icon';
 import { MedalBadge } from './Game';
 import { useSettings } from './Settings';
+import { PERSONAS, PERSONA_EPOCH, dailyPersona } from '../engine/persona';
+import { stamps } from '../stamps';
 import '../home.css';
 
 interface HomeProps {
@@ -16,6 +18,7 @@ interface HomeProps {
   onPractice: (d: Difficulty) => void;
   onResumePractice: () => void;
   onVersus: () => void;
+  onStamps: () => void;
 }
 
 // ------------------------------------------------------------------ shared content
@@ -54,6 +57,7 @@ function useHome(p: HomeProps) {
     past: days.filter((d) => d !== p.today),
     status,
     todayStatus: status(p.today),
+    stamps: Object.keys(stamps()).length,
   };
 }
 
@@ -88,10 +92,10 @@ const SOURCES: [string, string, string][] = [
   ['Wikidata', 'Finding the closest statue, mountain, shrine, castle or bridge, and the hospitals, libraries, museums, parks, universities and police stations for the City questions (CC0).', 'https://www.wikidata.org/'],
   ['Cutlet', 'Automatic romanisation of station names.', 'https://github.com/polm/cutlet'],
   ['MapLibre GL JS', 'Map rendering in the browser.', 'https://maplibre.org/'],
-  ['EMQX public broker', 'Relays 1v1 rooms.', 'https://www.emqx.com/en/mqtt/public-mqtt5-broker'],
-  ['HiveMQ public broker', 'Relays 1v1 rooms.', 'https://www.hivemq.com/mqtt/public-mqtt-broker/'],
-  ['Eclipse Mosquitto test server', 'Relays 1v1 rooms.', 'https://test.mosquitto.org/'],
-  ['shiftr.io', 'Relays 1v1 rooms.', 'https://www.shiftr.io/'],
+  ['EMQX public broker', 'Relays multiplayer rooms and Today’s board.', 'https://www.emqx.com/en/mqtt/public-mqtt5-broker'],
+  ['HiveMQ public broker', 'Relays multiplayer rooms and Today’s board.', 'https://www.hivemq.com/mqtt/public-mqtt-broker/'],
+  ['Eclipse Mosquitto test server', 'Relays multiplayer rooms and Today’s board.', 'https://test.mosquitto.org/'],
+  ['shiftr.io', 'Relays multiplayer rooms and Today’s board.', 'https://www.shiftr.io/'],
 ];
 
 function Ext({ href, children }: { href: string; children: ReactNode }) {
@@ -165,13 +169,15 @@ function Feedback({ open, onClose }: { open: boolean; onClose: () => void }) {
   );
 }
 
-function Top({ st, onInfo, onFeedback }: { st: number; onInfo: () => void; onFeedback: () => void }) {
+function Top({ st, onInfo, onFeedback, onStamps }: { st: number; onInfo: () => void; onFeedback: () => void; onStamps: () => void }) {
+  const n = Object.keys(stamps()).length;
   const settings = useSettings(undefined, 'header');
   return (
     <header className="hx-top">
       <div className="brand brand-logo"><img src={import.meta.env.BASE_URL + 'logo-daily-ticket-black.png'} alt="Daily Ticket" width="80" height="40" /><span>Hide and Seek in Japan</span></div>
       <div className="row">
         {st > 0 && <span className="hx-streak">{st}-day streak</span>}
+        <button className="btn sm ghost hx-stamps" onClick={onStamps} aria-label={`Stamp book, ${n} stamps`}><Icon name="stamp" size={16} /><span className="hx-lbl">Stamps{n ? ` · ${n}` : ''}</span></button>
         <button className="btn sm ghost" onClick={onFeedback} aria-label="Feedback" aria-haspopup="dialog"><Icon name="mail" size={16} /><span className="hx-lbl">Feedback</span></button>
         <button className="btn sm ghost" onClick={onInfo} aria-label="Info" aria-haspopup="dialog"><Icon name="info" size={16} /><span className="hx-lbl">Info</span></button>
         {settings.button}
@@ -181,6 +187,18 @@ function Top({ st, onInfo, onFeedback }: { st: number; onInfo: () => void; onFee
   );
 }
 
+
+/** today's hider personality on the ticket (a clue, not the rule) */
+function PersonaLine({ today }: { today: string }) {
+  const id = dailyPersona(today);
+  if (!id) return <p className="t-persona muted">From {fmtDate(PERSONA_EPOCH)}, each day’s hider has a personality.</p>;
+  const P = PERSONAS[id];
+  return (
+    <p className="t-persona" title={P.clue}>
+      <Icon name={P.icon} size={16} /><span><span className="muted">Today’s hider: </span>{P.name}<span className="muted t-clue"><span className="t-dot"> · </span>{P.clue}</span></span>
+    </p>
+  );
+}
 
 const ARCHIVE_SHOWN = 5;
 
@@ -251,7 +269,7 @@ export default function Home(p: HomeProps) {
   return (
     <div className="home hx hx-c">
       <div className="wrap">
-        <Top st={h.st} onInfo={() => setInfo(true)} onFeedback={() => setFb(true)} />
+        <Top st={h.st} onInfo={() => setInfo(true)} onFeedback={() => setFb(true)} onStamps={p.onStamps} />
         <Feedback open={fb} onClose={() => setFb(false)} />
         <Info open={info} onClose={() => setInfo(false)} n={h.n} />
         <section className="hx-c-hero" aria-labelledby="hx-c-title">
@@ -280,6 +298,7 @@ export default function Home(p: HomeProps) {
                 <div><dt>Departs</dt><dd>00:00</dd></div>
                 <div><dt>Valid</dt><dd>1 attempt</dd></div>
               </dl>
+              <PersonaLine today={p.today} />
             </div>
             <div className="t-stub">
               {ts.kind === 'done'
@@ -310,6 +329,12 @@ export default function Home(p: HomeProps) {
             </div>
           </article>
         </section>
+
+        <button className="hx-stampbar" onClick={p.onStamps}>
+          <Icon name="stamp" size={22} />
+          <span><b>Stamp book</b><span className="muted"> · {h.stamps ? `${h.stamps} station stamp${h.stamps === 1 ? '' : 's'} collected` : 'collect an ink stamp at every station you ride to'}</span></span>
+          <Icon name="chevron" size={18} className="rot" />
+        </button>
 
         <section className="hx-c-arch" aria-labelledby="hx-c-arch">
           <div className="arch-head">
