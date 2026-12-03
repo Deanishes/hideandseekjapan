@@ -166,7 +166,7 @@ function Feedback({ open, onClose }: { open: boolean; onClose: () => void }) {
 function Top({ st, onInfo, onFeedback }: { st: number; onInfo: () => void; onFeedback: () => void }) {
   return (
     <header className="hx-top">
-      <div className="brand brand-logo"><img src={import.meta.env.BASE_URL + 'logo-daily-ticket.svg'} alt="Daily Ticket" width="86" height="44" /><span>Hide and Seek in Japan</span></div>
+      <div className="brand brand-logo"><img src={import.meta.env.BASE_URL + 'logo-daily-ticket.png'} alt="Daily Ticket" width="80" height="40" /><span>Hide and Seek in Japan</span></div>
       <div className="row">
         {st > 0 && <span className="hx-streak">{st}-day streak</span>}
         <button className="btn sm ghost" onClick={onFeedback} aria-label="Feedback" aria-haspopup="dialog"><Icon name="mail" size={16} /><span className="hx-lbl">Feedback</span></button>
