@@ -722,3 +722,19 @@ details.howto[open] summary { border-bottom: 1px solid var(--hairline); }
 @keyframes turn-blink { 50% { opacity: 0.55; } }
 @media (prefers-reduced-motion: reduce) { .hud .turn-clock.low b { animation: none; } }
 @media (max-width: 520px) { .hud .stat b .hud-bonus { display: block; font-size: 11px; line-height: 1.1; } }
+
+/* single-player medals */
+.medal-dot { display: inline-block; width: 14px; height: 14px; border-radius: 50%; flex: none; box-shadow: inset 0 -2px 0 rgba(0, 0, 0, 0.18); }
+.medal-dot.gold { background: #e0b12b; }
+.medal-dot.silver { background: #b9bcc2; }
+.medal-dot.bronze { background: #b8743f; }
+.medal { display: inline-flex; align-items: center; gap: 8px; margin-top: 10px; padding: 6px 12px 6px 8px; border-radius: 999px; font-size: 15px; background: rgba(255, 255, 255, 0.1); color: var(--on-dark); }
+.medal .medal-dot { width: 20px; height: 20px; }
+.medal.sm { margin: 0 6px 0 0; padding: 1px 8px 1px 4px; font-size: 12px; background: var(--bone); color: var(--ink); vertical-align: middle; }
+.medal.sm .medal-dot { width: 12px; height: 12px; }
+.medal-scale { margin: 12px 0; display: grid; gap: 6px; }
+.medal-scale ul { list-style: none; margin: 0; padding: 0; display: grid; grid-template-columns: repeat(3, 1fr); gap: 6px; }
+.medal-scale li { display: grid; gap: 2px; justify-items: start; padding: 8px 10px; border: 1px solid var(--hairline); border-radius: var(--r-input); font-size: 13px; }
+.medal-scale li .medal-dot { margin-bottom: 2px; }
+.medal-scale li.on { border-color: var(--ink); box-shadow: inset 0 3px 0 var(--hl); }
+.t-stub .medal.sm { justify-self: center; align-self: center; width: auto; margin: 0; }

@@ -1,9 +1,10 @@
 // Home: the daily hunt as a train ticket from Tokyo to a secret destination.
 import { useEffect, useRef, useState, type ReactNode } from 'react';
 import { fmtTime } from '../engine/data';
-import { archiveDates, dailyNumber, type Difficulty, type Engine, type GameState } from '../engine/game';
+import { archiveDates, dailyNumber, type Medal, type Difficulty, type Engine, type GameState } from '../engine/game';
 import { dailyResults, loadGame, streak } from '../storage';
 import Icon from './Icon';
+import { MedalBadge } from './Game';
 import { useSettings } from './Settings';
 import '../home.css';
 
@@ -33,14 +34,14 @@ function fmtDate(d: string, long = false) {
   return new Date(d + 'T00:00:00Z').toLocaleDateString('en-GB', { weekday: long ? 'long' : 'short', day: 'numeric', month: 'short', timeZone: 'UTC' });
 }
 
-type DayStatus = { kind: 'done' | 'play' | 'new'; text: string; short: string };
+type DayStatus = { kind: 'done' | 'play' | 'new'; text: string; short: string; medal?: Medal };
 
 function useHome(p: HomeProps) {
   const results = dailyResults();
   const days = archiveDates(p.today);
   const status = (d: string): DayStatus => {
     const r = results[d];
-    if (r) return { kind: 'done', text: r.found ? `Found in ${fmtTime(r.final)}` : 'Hider got away', short: r.found ? fmtTime(r.final) : 'Got away' };
+    if (r) return { kind: 'done', text: r.found ? `Found in ${fmtTime(r.final)}` : 'Hider got away', short: r.found ? fmtTime(r.final) : 'Got away', medal: r.medal };
     const s = loadGame(`daily:${d}`);
     if (s && s.status === 'playing') return { kind: 'play', text: `In progress · ${fmtTime(s.time)}`, short: fmtTime(s.time) };
     return { kind: 'new', text: 'Not played', short: 'Not played' };
@@ -282,7 +283,7 @@ export default function Home(p: HomeProps) {
             </div>
             <div className="t-stub">
               {ts.kind === 'done'
-                ? <><span className="punch" aria-hidden="true" /><span className="t-used">{ts.short}</span><button className="btn" onClick={() => p.onDaily(p.today)}>See map</button></>
+                ? <><span className="punch" aria-hidden="true" />{ts.medal && <MedalBadge medal={ts.medal} small />}<span className="t-used">{ts.short}</span><button className="btn" onClick={() => p.onDaily(p.today)}>See map</button></>
                 : <><span className="t-stub-no">#{h.no}</span><button className="btn primary" onClick={() => p.onDaily(p.today)}>{ts.kind === 'play' ? `Resume · ${ts.short}` : 'Today’s Game'}</button></>}
             </div>
           </article>
@@ -322,7 +323,7 @@ export default function Home(p: HomeProps) {
                 <button key={d} className={'stub ' + s.kind} onClick={() => p.onDaily(d)}>
                   <span className="n">#{dailyNumber(d)}</span>
                   <span className="d">{fmtDate(d)}</span>
-                  <span className="s">{s.kind === 'done' && <span className="punch" aria-hidden="true" />}{s.text}</span>
+                  <span className="s">{s.kind === 'done' && <span className="punch" aria-hidden="true" />}{s.medal && <MedalBadge medal={s.medal} small />}{s.text}</span>
                 </button>
               );
             })}

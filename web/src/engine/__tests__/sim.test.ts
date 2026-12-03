@@ -4,7 +4,7 @@ import { join } from 'node:path';
 import { majorAirportsOnly, type GameData, type Station } from '../data';
 import type { CityData } from '../city';
 import { buildNetwork, shortestTree, journeyTo } from '../routing';
-import { newGame, ask, ride, powerBlock, askContext, availability, finalTime, playPower, playSplit, letterQuestions, windowSweep, migrate, hiderKeep, POWER_UNLOCK, ENDGAME_AT, type Engine, type GameState } from '../game';
+import { newGame, ask, ride, powerBlock, askContext, availability, finalTime, playPower, playSplit, letterQuestions, windowSweep, migrate, hiderKeep, medalFor, perfectTime, POWER_UNLOCK, ENDGAME_AT, type Engine, type GameState } from '../game';
 import { buildQuestions, categoryLocked } from '../questions';
 import { cardsOffered } from '../cards';
 import { cityOf } from '../city';
@@ -280,6 +280,16 @@ describe('engine', () => {
     }
     expect(g.hand.length).toBe(3);
     expect(g.log.some((l) => l.t === 'curse')).toBe(false);
+  });
+  it('single player medals: gold to +50% of the perfect time, silver to +200%, bronze beyond', () => {
+    expect(medalFor(150, 100)).toBe('gold');
+    expect(medalFor(151, 100)).toBe('silver');
+    expect(medalFor(300, 100)).toBe('silver');
+    expect(medalFor(301, 100)).toBe('bronze');
+    const g = newGame(data, 'practice', 'medium', 'medal-1');
+    const p = perfectTime(E, g);
+    expect(p).toBe(Math.round(shortestTree(net, g.start).time[g.hide]));
+    expect(p).toBeGreaterThan(0);
   });
   it('radar distances once, thermometer 3 times, powers unlock with a free card below 800, photos', () => {
     let g = newGame(data, 'practice', 'medium', 'limits-1');

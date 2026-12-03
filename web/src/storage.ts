@@ -31,6 +31,9 @@ export interface DailyResult {
   asks: number;
   rides: number;
   station: string;
+  /** single-player medal (found only) and the perfect time it was measured against */
+  medal?: 'gold' | 'silver' | 'bronze';
+  perfect?: number;
 }
 
 const GAME = 'hsj:game:';

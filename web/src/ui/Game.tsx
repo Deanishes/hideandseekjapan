@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { CARD_INFO, SEEKER_INFO, cardsOffered, type CardKind, type SeekerKind } from '../engine/cards';
 import { fmtKm, fmtTime, stDist, type Station } from '../engine/data';
-import {
+import { MEDAL_LIMITS, MEDAL_NAME, medalFor, perfectTime, type Medal,
   ask, askContext, askPhoto, availability, bonusMinutes, cardBonus, powerBlock, dailyNumber, finalTime, giveUp, letterQuestions, photoUsed, playPower, playSplit, preview, questionCost,
   lineRidesUsed, ride, rideMinutes, splitPlan, thermoUsed, windowSweep, ENDGAME_AT, PHOTO_COST, PHOTO_INFO, PHOTO_KINDS, POWER_UNLOCK,
   type Engine, type GameState, type LogEntry, type Photo, type PhotoKind,
@@ -387,6 +387,7 @@ export default function Game({ engine: E, initial, slot, onExit, onNewPractice, 
         dateKey: ng.seedKey.replace('daily:', ''), final: finalTime(ng), found: ng.status === 'found',
         asks: ng.log.filter((l) => l.t === 'ask' || l.t === 'veto').length, rides: ng.log.filter((l) => l.t === 'ride').length,
         station: S[ng.hide].en,
+        ...(ng.status === 'found' ? { medal: medalFor(finalTime(ng), perfectTime(E, ng)), perfect: perfectTime(E, ng) } : {}),
       });
     }
     if (!remote) setShowEnd(true);
@@ -1038,7 +1039,9 @@ function EndCard({ g, e, bonus, onClose, onExit, onNewPractice }: { g: GameState
   const found = g.status === 'found';
   const dateKey = g.seedKey.replace('daily:', '');
   const title = g.mode === 'daily' ? `Daily hunt #${dailyNumber(dateKey)}` : `Practice · ${g.difficulty}`;
-  const share = `🚄 Kakurenbo Express · ${title}\n${found ? `Found ${hide.en} (${hide.ja}) in ${fmtTime(finalTime(g))}` : 'Gave up'}\n❓ ${asks} questions · 🚃 ${rides} rides`;
+  const perfect = perfectTime(e, g);
+  const medal = found ? medalFor(finalTime(g), perfect) : null;
+  const share = `🚄 Kakurenbo Express · ${title}\n${found ? `${MEDAL_EMOJI[medal!]} ${MEDAL_NAME[medal!]}: found ${hide.en} (${hide.ja}) in ${fmtTime(finalTime(g))}` : 'Gave up'}\n❓ ${asks} questions · 🚃 ${rides} rides`;
   const [copied, setCopied] = useState(false);
   return (
     <div className="overlay" role="dialog" aria-modal="true" aria-labelledby="end-title">
@@ -1047,6 +1050,7 @@ function EndCard({ g, e, bonus, onClose, onExit, onNewPractice }: { g: GameState
           <div className="kind" style={{ fontSize: 11, letterSpacing: '0.16em', textTransform: 'uppercase', color: 'var(--muted)' }}>{title}</div>
           <h3 id="end-title" className="display" style={{ fontWeight: 400, fontSize: 24, margin: '8px 0 0' }}>{found ? 'Found them!' : 'The hider got away'}</h3>
           {found && <div className="big">{fmtTime(finalTime(g))}</div>}
+          {medal && <MedalBadge medal={medal} />}
           <div className="small muted">
             {found ? `${fmtTime(g.time)} game time${bonus ? ` + ${bonus} min time bonus (${g.qBonus ?? 0} from questions${cardBonus(g) ? `, ${cardBonus(g)} from the hider's cards` : ''})` : ''}` : `${fmtTime(g.time)} played`}
           </div>
@@ -1061,6 +1065,18 @@ function EndCard({ g, e, bonus, onClose, onExit, onNewPractice }: { g: GameState
             <div><b>{asks}</b><span>questions</span></div>
             <div><b>{rides}</b><span>rides</span></div>
             <div><b>{fmtKm(stDist(S[g.start], hide))}</b><span>from start</span></div>
+          </div>
+          <div className="medal-scale" aria-label="Medal times for this hunt">
+            <div className="micro">Perfect time {fmtTime(perfect)}: the fastest train ride from {S[g.start].en} to {hide.en}</div>
+            <ul>
+              {(['gold', 'silver', 'bronze'] as const).map((m) => (
+                <li key={m} className={m + (medal === m ? ' on' : '')}>
+                  <i className={'medal-dot ' + m} aria-hidden="true" />
+                  <span>{MEDAL_NAME[m]}</span>
+                  <span className="muted">{m === 'gold' ? `up to ${fmtTime(Math.floor(perfect * MEDAL_LIMITS.gold))}` : m === 'silver' ? `up to ${fmtTime(Math.floor(perfect * MEDAL_LIMITS.silver))}` : `over ${fmtTime(Math.floor(perfect * MEDAL_LIMITS.silver))}`}</span>
+                </li>
+              ))}
+            </ul>
           </div>
           {g.mode === 'daily' && <p className="small">Streak: {streak(dateKey)} day(s). The next daily hunt starts at midnight Japan time. Only your first attempt counts.</p>}
           <div className="row" style={{ marginBottom: 10 }}>
@@ -1134,4 +1150,10 @@ export function TurnClock({ turn, label }: { turn: { left: number; paused: boole
       <b>{turn.paused ? 'Vote' : `${m}:${s}`}</b><span>{label}</span>
     </div>
   );
+}
+
+const MEDAL_EMOJI = { gold: '🥇', silver: '🥈', bronze: '🥉' } as const;
+/** single player: the medal for the final time */
+export function MedalBadge({ medal, small }: { medal: Medal; small?: boolean }) {
+  return <span className={'medal ' + medal + (small ? ' sm' : '')}><i className={'medal-dot ' + medal} aria-hidden="true" />{MEDAL_NAME[medal]}</span>;
 }
