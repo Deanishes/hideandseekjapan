@@ -1,0 +1,634 @@
+import {
+  CARD_INFO, DECK, HAND_LIMIT, REWARD_ONE, REWARD_TWO, SEEKER_DECK, SEEKER_HAND_LIMIT, cardValue,
+  type CardKind, type SeekerKind,
+} from './cards';
+import { stDist, type GameData, type Station } from './data';
+import { THERMO_USES, buildQuestions, categoryLocked, type AskContext, type Category, type Question } from './questions';
+import { Rng, hashSeed } from './rng';
+import { journeyTo, shortestTree, type Journey, type Network, type Tree } from './routing';
+
+export type GameMode = 'daily' | 'practice' | 'versus';
+export type Difficulty = 'easy' | 'medium' | 'hard';
+
+export type LogEntry =
+  | { t: 'start'; at: number; time: number }
+  | { t: 'ask'; key: string; cat: Category; text: string; answer: string; raw?: string; cost: number; removed: number; left: number; time: number; at: number }
+  | { t: 'veto'; text: string; cost: number; time: number; at: number }
+  | { t: 'ride'; from: number; to: number; minutes: number; extra: number; saved?: number; swept?: number; spotted?: number; legs: { line: number; from: number; to: number; minutes: number; wait: number }[]; time: number }
+  | { t: 'curse'; card: CardKind; time: number; detail?: string }
+  | { t: 'blocked'; card: CardKind; time: number }
+  | { t: 'draw'; n: number; time: number }
+  | { t: 'reward'; cards: SeekerKind[]; lost: number; time: number; unlock?: boolean }
+  | { t: 'photo'; kind: PhotoKind; photo: Photo | null; cost: number; time: number; at: number }
+  | { t: 'power'; card: SeekerKind; detail?: string; removed?: number; time: number }
+  | { t: 'endgame'; left: number; time: number }
+  | { t: 'shift'; n: number; time: number }
+  | { t: 'split'; text: string; removed: number; time: number }
+  | { t: 'found'; at: number; time: number }
+  | { t: 'giveup'; time: number };
+
+export type PhotoKind = 'area' | 'station' | 'statue' | 'mountain' | 'shrine' | 'castle' | 'bridge';
+export interface Photo {
+  url: string;
+  /** author and licence: only shown once the round is over (it can give the place away) */
+  credit: string;
+  /** Commons page, only linked once the round is over */
+  page: string;
+  /** "closest …" photos: distance from the hiding spot */
+  km?: number;
+}
+export const PHOTO_COST = 30;
+export const PHOTO_KINDS: PhotoKind[] = ['station', 'area', 'statue', 'mountain', 'shrine', 'castle', 'bridge'];
+export const PHOTO_INFO: Record<PhotoKind, { name: string; ask: string; text: string }> = {
+  station: { name: 'View from your station', ask: 'Send me a photo of the view from your station.', text: 'A photo taken within a few hundred metres of the hiding station, looking around, not at the station itself.' },
+  area: { name: 'Somewhere nearby', ask: 'Send me a photo from somewhere within 20 km of your station.', text: 'A random photo taken within about 20 km of the hiding spot.' },
+  statue: { name: 'Closest statue', ask: 'Send me a photo of the statue or monument closest to your station.', text: 'The closest statue, sculpture or monument (within 15 km), and how far it is from the hiding spot.' },
+  mountain: { name: 'Closest mountain', ask: 'Send me a photo of the mountain closest to your station.', text: 'The closest mountain, volcano or hill (within 40 km), and how far it is from the hiding spot.' },
+  shrine: { name: 'Closest shrine or temple', ask: 'Send me a photo of the shrine or temple closest to your station.', text: 'The closest Shinto shrine or Buddhist temple (within 8 km), and how far it is from the hiding spot.' },
+  castle: { name: 'Closest castle', ask: 'Send me a photo of the castle closest to your station.', text: 'The closest castle or castle ruin (within 80 km), and how far it is from the hiding spot.' },
+  bridge: { name: 'Closest bridge', ask: 'Send me a photo of the bridge closest to your station.', text: 'The closest notable bridge (within 12 km), and how far it is from the hiding spot.' },
+};
+
+export interface Effects {
+  express: boolean;
+  freeAsk: boolean;
+  shield: boolean;
+}
+
+export interface GameState {
+  v: 2;
+  mode: GameMode;
+  difficulty: Difficulty;
+  seedKey: string; // e.g. daily:2026-12-03
+  start: number;
+  hide: number;
+  here: number;
+  rideFrom: number | null;
+  time: number;
+  candidates: number[];
+  asked: Record<string, number>; // key -> question index when asked
+  qCount: number;
+  log: LogEntry[];
+  rng: number;
+  deck: CardKind[];
+  discard: CardKind[];
+  hand: CardKind[];
+  curse: CardKind | null; // pending ride curse (cancelled / signal)
+  amnesia: { cat: Category; until: number } | null;
+  vetoLock: Record<string, number>; // key -> qCount until which it is locked
+  seekerDeck: SeekerKind[];
+  seekerHand: SeekerKind[];
+  effects: Effects;
+  /** Final Approach: switched on once few stations are left, stays on */
+  endgame: boolean;
+  splitUsed: boolean;
+  /** seeker powers switched on (fewer than POWER_UNLOCK stations left) */
+  powersOn?: boolean;
+  /** 1v1: the hider armed a veto for the seeker's next question */
+  vetoArmed?: boolean;
+  /** 1v1: game time at which the current seeker shift started */
+  shiftStart?: number;
+  shiftNo?: number;
+  status: 'playing' | 'found' | 'gaveup';
+}
+
+/** powers can only be earned once fewer stations than this remain */
+export const POWER_UNLOCK = 800;
+/** Final Approach starts when this many stations or fewer remain */
+export const ENDGAME_AT = 30;
+
+const POOLS: Record<Difficulty, number> = { easy: 20000, medium: 2000, hard: 0 };
+
+export function jstDateKey(d = new Date()): string {
+  const j = new Date(d.getTime() + 9 * 3600 * 1000);
+  return j.toISOString().slice(0, 10);
+}
+
+/** first daily hunt (#1); the archive lists every day from here to today */
+export const DAILY_EPOCH = '2026-11-24';
+
+export function dailyNumber(dateKey: string): number {
+  const epoch = Date.parse(DAILY_EPOCH + 'T00:00:00Z');
+  return Math.round((Date.parse(dateKey + 'T00:00:00Z') - epoch) / 86400000) + 1;
+}
+
+/** every day from the first daily to today, newest first */
+export function archiveDates(today: string): string[] {
+  const out: string[] = [];
+  const d = new Date(today + 'T00:00:00Z');
+  const first = Date.parse(DAILY_EPOCH + 'T00:00:00Z');
+  while (d.getTime() >= first) {
+    out.push(d.toISOString().slice(0, 10));
+    d.setUTCDate(d.getUTCDate() - 1);
+  }
+  return out;
+}
+
+/** Tokyo Station: the start of every daily hunt and of 1v1 matches */
+export function tokyoStation(data: GameData): number {
+  const t = data.playable.find((id) => data.stations[id].ja === '東京' && data.stations[id].modes.includes('shinkansen'));
+  return t ?? data.playable[0];
+}
+
+export function newGame(data: GameData, mode: GameMode, difficulty: Difficulty, seedKey: string): GameState {
+  const rng = new Rng(hashSeed(seedKey));
+  const S = data.stations;
+  const hubs = data.playable.filter((id) => (S[id].pax ?? 0) >= 30000);
+  const randomStart = rng.pick(hubs);
+  const start = mode === 'daily' ? tokyoStation(data) : randomStart;
+  const pool = data.playable.filter((id) => (S[id].pax ?? 0) >= POOLS[difficulty] && id !== start && stDist(S[id], S[start]) >= 30);
+  const hide = rng.pick(pool);
+  const deck = rng.shuffle([...DECK]);
+  const seekerDeck = rng.shuffle([...SEEKER_DECK]);
+  return {
+    v: 2, mode, difficulty, seedKey, start, hide, here: start, rideFrom: null, time: 0,
+    // you are standing at the start station: it is not the hiding spot
+    candidates: data.playable.filter((id) => id !== start), asked: {}, qCount: 0,
+    log: [{ t: 'start', at: start, time: 0 }],
+    rng: rng.state, deck, discard: [], hand: [], curse: null, amnesia: null, vetoLock: {},
+    seekerDeck, seekerHand: [], effects: { express: false, freeAsk: false, shield: false },
+    endgame: false, splitUsed: false,
+    status: 'playing',
+  };
+}
+
+/** 1v1 round: the hider chose a station reachable within `radius` minutes of `start` */
+export function newVersusGame(e: Engine, start: number, hide: number, radius: number, seedKey: string): GameState {
+  const g = newGame(e.data, 'versus', 'medium', seedKey);
+  const tree = shortestTree(e.net, start);
+  g.start = start;
+  g.here = start;
+  g.hide = hide;
+  // the seeker knows the rule: the hider is within the radius of the start
+  g.candidates = reachableWithin(e, start, radius, tree);
+  g.log = [{ t: 'start', at: start, time: 0 }];
+  g.vetoArmed = false;
+  g.shiftStart = 0;
+  g.shiftNo = 1;
+  return g;
+}
+
+export function reachableWithin(e: Engine, start: number, minutes: number, tree?: Tree): number[] {
+  const t = tree ?? shortestTree(e.net, start);
+  return e.data.playable.filter((id) => id !== start && t.time[id] <= minutes);
+}
+
+/** 1v1: the seeker's shift is over; the hider draws one card */
+export function endShift(g0: GameState): GameState {
+  const g: GameState = structuredClone(g0);
+  const rng = new Rng(g.rng);
+  const out: LogEntry[] = [];
+  drawCards(g, 1, rng, out);
+  g.log.push({ t: 'shift', n: g.shiftNo ?? 1, time: g.time }, ...out);
+  g.shiftNo = (g.shiftNo ?? 1) + 1;
+  g.shiftStart = g.time;
+  g.rng = rng.state;
+  return g;
+}
+
+/** 1v1: the hider plays a card from their hand */
+export function hiderPlay(g0: GameState, index: number, cat?: Category): { state: GameState; message: string; ok: boolean } {
+  const card = g0.hand[index];
+  if (!card) return { state: g0, message: '', ok: false };
+  const info = CARD_INFO[card];
+  if (info.type === 'bonus') return { state: g0, message: 'Time bonuses count automatically if you still hold them when you are found.', ok: false };
+  if ((card === 'cancelled' || card === 'signal') && g0.curse) return { state: g0, message: `${CARD_INFO[g0.curse].name} is already waiting for the seeker's next ride.`, ok: false };
+  if (card === 'amnesia' && g0.amnesia && g0.qCount < g0.amnesia.until) return { state: g0, message: 'Amnesia is already active.', ok: false };
+  if (card === 'amnesia' && !cat) return { state: g0, message: 'Choose a category to lock.', ok: false };
+  if (card === 'veto' && g0.vetoArmed) return { state: g0, message: 'A veto is already armed.', ok: false };
+  const g: GameState = structuredClone(g0);
+  g.hand.splice(index, 1);
+  g.discard.push(card);
+  if (card === 'veto') {
+    g.vetoArmed = true;
+    return { state: g, message: 'Veto armed: the seeker’s next question will be refused.', ok: true };
+  }
+  if (g.effects.shield) {
+    g.effects.shield = false;
+    g.log.push({ t: 'blocked', card, time: g.time });
+    return { state: g, message: `The seeker’s Shield blocked your ${info.name}.`, ok: true };
+  }
+  if (card === 'amnesia') {
+    g.amnesia = { cat: cat!, until: g.qCount + 3 };
+    g.log.push({ t: 'curse', card, time: g.time, detail: cat });
+  } else {
+    g.curse = card;
+    g.log.push({ t: 'curse', card, time: g.time });
+  }
+  return { state: g, message: `${info.name} played.`, ok: true };
+}
+
+/** upgrade a saved game from an older version */
+export function migrate(g: GameState | (Omit<GameState, 'v'> & { v: number })): GameState {
+  const x = g as GameState;
+  if (!x.seekerDeck) x.seekerDeck = new Rng(hashSeed(x.seedKey + ':seeker')).shuffle([...SEEKER_DECK]);
+  if (!x.seekerHand) x.seekerHand = [];
+  if (!x.effects) x.effects = { express: false, freeAsk: false, shield: false };
+  if (x.endgame === undefined) x.endgame = false;
+  if (x.splitUsed === undefined) x.splitUsed = false;
+  checkEndgame(x);
+  x.v = 2;
+  return x;
+}
+
+export interface Engine {
+  data: GameData;
+  net: Network;
+}
+
+export function askContext(e: Engine, g: GameState, reach: Tree | null): AskContext {
+  const S = e.data.stations;
+  return { data: e.data, here: S[g.here], rideFrom: g.rideFrom != null ? S[g.rideFrom] : null, reach, candidatesLeft: g.candidates.length };
+}
+
+export function availability(e: Engine, g: GameState, q: Question, ctx: AskContext): string | null {
+  const cl = categoryLocked(q.cat, ctx);
+  if (cl) return cl;
+  if (g.amnesia && g.amnesia.cat === q.cat && g.qCount < g.amnesia.until) return `amnesia: ${g.amnesia.until - g.qCount} more`;
+  if (g.vetoLock[q.key] !== undefined && g.qCount < g.vetoLock[q.key]) return `vetoed: again in ${g.vetoLock[q.key] - g.qCount}`;
+  if (g.asked[q.key] !== undefined) return 'already asked';
+  const asked = Object.keys(g.asked);
+  if (q.cat === 'radar') {
+    const r = q.key.split(':')[1];
+    if (asked.some((k) => k.startsWith(`radar:${r}:`))) return 'already used';
+  }
+  if (q.cat === 'thermo' && thermoUsed(g) >= THERMO_USES) return `all ${THERMO_USES} used`;
+  return null;
+}
+
+export function thermoUsed(g: GameState): number {
+  return Object.keys(g.asked).filter((k) => k.startsWith('thermo:')).length;
+}
+
+/** each kind of photo can be asked for once (a failed lookup does not count) */
+export function photoUsed(g: GameState, kind: PhotoKind): boolean {
+  return g.log.some((l) => l.t === 'photo' && l.kind === kind && l.photo);
+}
+
+/** the hider sends a photo; null means none could be found (free, can be tried again) */
+export function askPhoto(g0: GameState, kind: PhotoKind, photo: Photo | null): GameState {
+  const g: GameState = structuredClone(g0);
+  if (g.status !== 'playing' || photoUsed(g, kind)) return g;
+  const rng = new Rng(g.rng);
+  const cost = photo ? (g.effects.freeAsk ? 0 : PHOTO_COST) : 0;
+  if (photo) {
+    g.effects.freeAsk = false;
+    g.qCount += 1;
+  }
+  g.time += cost;
+  g.log.push({ t: 'photo', kind, photo, cost, time: g.time, at: g.here });
+  if (photo) {
+    const extra: LogEntry[] = [];
+    drawCards(g, 1, rng, extra);
+    g.log.push(...extra);
+  }
+  g.rng = rng.state;
+  return g;
+}
+
+/** what a question would split the remaining stations into (no hider information) */
+export function preview(e: Engine, g: GameState, q: Question): { yes: Set<number>; no: number } {
+  const S = e.data.stations;
+  const yes = new Set<number>();
+  for (const id of g.candidates) if (q.answer(S[id]) === 'y') yes.add(id);
+  return { yes, no: g.candidates.length - yes.size };
+}
+
+export function questionCost(g: GameState, q: Question): number {
+  return g.effects.freeAsk ? 0 : q.cost;
+}
+
+/** switch Final Approach on when few enough stations remain */
+function checkEndgame(g: GameState) {
+  // powers switch on below POWER_UNLOCK stations, with one free power to start
+  if (!g.powersOn && g.status === 'playing' && g.candidates.length < POWER_UNLOCK) {
+    g.powersOn = true;
+    const c = g.candidates.length > ENDGAME_AT ? g.seekerDeck.pop() : undefined;
+    if (c && g.seekerHand.length < SEEKER_HAND_LIMIT) {
+      g.seekerHand.push(c);
+      g.log.push({ t: 'reward', cards: [c], lost: 0, time: g.time, unlock: true });
+    }
+  }
+  if (!g.endgame && g.status === 'playing' && g.candidates.length <= ENDGAME_AT) {
+    g.endgame = true;
+    g.log.push({ t: 'endgame', left: g.candidates.length, time: g.time });
+  }
+}
+
+function drawCards(g: GameState, n: number, rng: Rng, out: LogEntry[]) {
+  for (let i = 0; i < n; i++) {
+    if (!g.deck.length) {
+      g.deck = rng.shuffle(g.discard);
+      g.discard = [];
+      if (!g.deck.length) return;
+    }
+    const c = g.deck.pop()!;
+    const info = CARD_INFO[c];
+    // the computer hider plays a curse at once when it can; a human (1v1) hider keeps it
+    if (info.type === 'curse' && g.mode !== 'versus') {
+      const canPlay = c === 'amnesia' ? !g.amnesia || g.qCount >= g.amnesia.until : !g.curse;
+      if (canPlay && g.effects.shield) {
+        g.effects.shield = false;
+        out.push({ t: 'blocked', card: c, time: g.time });
+      } else if (canPlay && c === 'amnesia') {
+        const cats: Category[] = ['radar', 'matching', 'measuring', 'transit'];
+        const cat = rng.pick(cats);
+        g.amnesia = { cat, until: g.qCount + 3 };
+        out.push({ t: 'curse', card: c, time: g.time, detail: cat });
+      } else if (canPlay) {
+        g.curse = c;
+        out.push({ t: 'curse', card: c, time: g.time });
+      }
+      g.discard.push(c);
+      continue;
+    }
+    g.hand.push(c);
+  }
+  while (g.hand.length > HAND_LIMIT) {
+    let worst = 0;
+    const val = (k: CardKind) => (g.mode === 'versus' && CARD_INFO[k].type === 'curse' ? 2.5 : cardValue(k));
+    for (let i = 1; i < g.hand.length; i++) if (val(g.hand[i]) < val(g.hand[worst])) worst = i;
+    g.discard.push(g.hand.splice(worst, 1)[0]);
+  }
+  out.push({ t: 'draw', n, time: g.time });
+}
+
+function earnPowers(g: GameState, n: number, rng: Rng, out: LogEntry[]): SeekerKind[] {
+  const got: SeekerKind[] = [];
+  let lost = 0;
+  for (let i = 0; i < n; i++) {
+    if (!g.seekerDeck.length) g.seekerDeck = rng.shuffle([...SEEKER_DECK]);
+    const c = g.seekerDeck.pop()!;
+    if (g.seekerHand.length >= SEEKER_HAND_LIMIT) {
+      lost++;
+      continue;
+    }
+    g.seekerHand.push(c);
+    got.push(c);
+  }
+  if (got.length || lost) out.push({ t: 'reward', cards: got, lost, time: g.time });
+  return got;
+}
+
+export interface AskResult {
+  state: GameState;
+  vetoed: boolean;
+  answer?: string;
+  removed?: number;
+  rewards: SeekerKind[];
+  rewardLost: number;
+  /** hider cards played as a result of this question (for first-time explanations) */
+  hiderPlays: CardKind[];
+}
+
+export function ask(e: Engine, g0: GameState, q: Question): AskResult {
+  const g: GameState = structuredClone(g0);
+  const S = e.data.stations;
+  const rng = new Rng(g.rng);
+  const hideAns = q.answer(S[g.hide]);
+  const keep = g.candidates.filter((id) => q.answer(S[id]) === hideAns);
+  const before = g.candidates.length;
+  const removed = before - keep.length;
+  const cost = questionCost(g, q);
+  g.effects.freeAsk = false;
+  g.qCount += 1;
+  // hider's veto: used when the answer would cut deep, or would nearly end the hunt
+  const vi = g.mode === 'versus' ? -1 : g.hand.indexOf('veto');
+  const autoVeto = vi >= 0 && removed > 0 && (keep.length <= 3 || removed / before >= 0.7);
+  if (autoVeto || (g.mode === 'versus' && g.vetoArmed)) {
+    if (autoVeto) {
+      g.hand.splice(vi, 1);
+      g.discard.push('veto');
+    }
+    g.vetoArmed = false;
+    const vcost = Math.ceil(cost / 2);
+    g.time += vcost;
+    g.vetoLock[q.key] = g.qCount + 3;
+    g.log.push({ t: 'veto', text: q.ask, cost: vcost, time: g.time, at: g.here });
+    g.rng = rng.state;
+    return { state: g, vetoed: true, rewards: [], rewardLost: 0, hiderPlays: ['veto'] };
+  }
+  g.time += cost;
+  g.asked[q.key] = g.qCount;
+  g.candidates = keep;
+  g.log.push({ t: 'ask', key: q.key, cat: q.cat, text: q.ask, answer: q.say(hideAns), raw: hideAns, cost, removed, left: keep.length, time: g.time, at: g.here });
+  const extra: LogEntry[] = [];
+  // a good question earns the seeker powers
+  const share = before ? removed / before : 0;
+  const earn = before >= POWER_UNLOCK || g.endgame || keep.length <= ENDGAME_AT ? 0 : share >= REWARD_TWO ? 2 : share >= REWARD_ONE ? 1 : 0;
+  const rewards = earnPowers(g, earn, rng, extra);
+  const lostEntry = extra.find((l) => l.t === 'reward') as Extract<LogEntry, { t: 'reward' }> | undefined;
+  drawCards(g, q.draws, rng, extra);
+  g.log.push(...extra);
+  checkEndgame(g);
+  g.rng = rng.state;
+  const hiderPlays = extra.filter((l) => l.t === 'curse').map((l) => (l as Extract<LogEntry, { t: 'curse' }>).card);
+  return { state: g, vetoed: false, answer: hideAns, removed, rewards, rewardLost: lostEntry?.lost ?? 0, hiderPlays };
+}
+
+export function ridePenalty(g: GameState, j: Journey): number {
+  if (g.curse === 'cancelled') return 45;
+  if (g.curse === 'signal' && !g.effects.express) return Math.round(j.waitMinutes);
+  return 0;
+}
+
+export function rideMinutes(g: GameState, j: Journey): { total: number; saved: number; extra: number } {
+  const saved = g.effects.express ? Math.round(j.waitMinutes) : 0;
+  const extra = ridePenalty(g, j);
+  return { total: Math.max(1, j.minutes - saved + extra), saved, extra };
+}
+
+export function ride(e: Engine, g0: GameState, j: Journey): GameState {
+  const g: GameState = structuredClone(g0);
+  const { total, saved, extra } = rideMinutes(g, j);
+  const { swept, spotted } = windowSweep(g, j);
+  g.curse = null;
+  g.effects.express = false;
+  g.time += total;
+  g.log.push({
+    t: 'ride', from: g.here, to: j.to, minutes: Math.round(j.minutes), extra, saved,
+    ...(g.endgame ? { swept: swept.size, spotted: spotted ?? undefined } : {}),
+    legs: j.legs.map((l) => ({ line: l.line, from: l.from, to: l.to, minutes: Math.round(l.minutes), wait: Math.round(l.wait) })),
+    time: g.time,
+  });
+  g.rideFrom = g.here;
+  g.here = j.to;
+  if (j.to === g.hide) {
+    g.status = 'found';
+    g.log.push({ t: 'found', at: j.to, time: g.time });
+  } else {
+    // you looked around the platform: not here; in Final Approach also everything seen from the window
+    g.candidates = g.candidates.filter((c) => c !== j.to && !(g.endgame && swept.has(c)));
+    checkEndgame(g);
+  }
+  return g;
+}
+
+/** Final Approach, watch from the window: possible stations the train stops at on the way */
+export function windowSweep(g: GameState, j: Journey): { swept: Set<number>; spotted: number | null } {
+  const swept = new Set<number>();
+  let spotted: number | null = null;
+  if (!g.endgame) return { swept, spotted };
+  const cand = new Set(g.candidates);
+  for (const id of j.path.slice(1, -1)) {
+    if (!cand.has(id)) continue;
+    if (id === g.hide) spotted = id; // you cannot rule it out: someone familiar is on that platform
+    else swept.add(id);
+  }
+  return { swept, spotted };
+}
+
+// ---------------------------------------------------------------- Final Approach: split and first letters
+export interface SplitPlan {
+  axis: 'ns' | 'ew';
+  /** stations in the north / west half */
+  first: Set<number>;
+  labels: [string, string];
+  line: [number, number][];
+}
+
+/** cut the remaining stations in two halves along their longer extent */
+export function splitPlan(e: Engine, g: GameState): SplitPlan {
+  const S = e.data.stations;
+  const ids = g.candidates;
+  const lats = ids.map((i) => S[i].lat), lons = ids.map((i) => S[i].lon);
+  const midLat = (Math.min(...lats) + Math.max(...lats)) / 2;
+  const k = Math.cos((midLat * Math.PI) / 180);
+  const ns = Math.max(...lats) - Math.min(...lats) >= (Math.max(...lons) - Math.min(...lons)) * k;
+  const key = (i: number) => (ns ? -S[i].lat : S[i].lon); // north first / west first
+  const sorted = [...ids].sort((a, b) => key(a) - key(b));
+  const first = new Set(sorted.slice(0, Math.ceil(sorted.length / 2)));
+  const a = sorted[Math.ceil(sorted.length / 2) - 1], b = sorted[Math.ceil(sorted.length / 2)] ?? a;
+  const pad = 3;
+  let line: [number, number][];
+  if (ns) {
+    const cut = (S[a].lat + S[b].lat) / 2;
+    line = [[Math.min(...lons) - pad, cut], [Math.max(...lons) + pad, cut]];
+  } else {
+    const cut = (S[a].lon + S[b].lon) / 2;
+    line = [[cut, Math.min(...lats) - pad], [cut, Math.max(...lats) + pad]];
+  }
+  return { axis: ns ? 'ns' : 'ew', first, labels: ns ? ['north', 'south'] : ['west', 'east'], line };
+}
+
+/** the one free Split: the hider says which half of the remaining stations they are in */
+export function playSplit(e: Engine, g0: GameState): PowerResult {
+  if (g0.splitUsed || !g0.endgame || g0.candidates.length < 2) return { state: g0, message: '' };
+  const g: GameState = structuredClone(g0);
+  const plan = splitPlan(e, g);
+  const inFirst = plan.first.has(g.hide);
+  const before = g.candidates.length;
+  g.candidates = g.candidates.filter((c) => plan.first.has(c) === inFirst);
+  const half = plan.labels[inFirst ? 0 : 1];
+  const removed = before - g.candidates.length;
+  g.splitUsed = true;
+  g.log.push({ t: 'split', text: `The hider is in the ${half} half`, removed, time: g.time });
+  return { state: g, message: `Split: the hider is in the ${half} half. ${removed} stations ruled out.` };
+}
+
+/** Final Approach questions: does the station's English name start with a letter? */
+export function letterQuestions(e: Engine, g: GameState): Question[] {
+  const S = e.data.stations;
+  const first = (s: Station) => (s.en.trim()[0] ?? '?').toUpperCase();
+  const letters = [...new Set(g.candidates.map((i) => first(S[i])))].sort();
+  return letters.map((L) => ({
+    key: `letter:${L}`, cat: 'endgame' as Category, group: L,
+    ask: `Does your station's English name start with “${L}”?`, cost: 10, draws: 1,
+    answer: (s: Station) => (first(s) === L ? 'y' : 'n'),
+    say: (a: string) => (a === 'y' ? `Yes, it starts with ${L}` : `No, not ${L}`),
+  }));
+}
+
+const DIRS = ['north', 'east', 'south', 'west'] as const;
+
+export function bearingSector(from: Station, to: Station): number {
+  const y = to.lat - from.lat;
+  const x = (to.lon - from.lon) * Math.cos((from.lat * Math.PI) / 180);
+  const deg = ((Math.atan2(x, y) * 180) / Math.PI + 360) % 360; // 0 = north, 90 = east
+  return Math.floor(((deg + 45) % 360) / 90);
+}
+
+export interface PowerResult {
+  state: GameState;
+  message: string;
+}
+
+export function playPower(e: Engine, g0: GameState, index: number): PowerResult {
+  const g: GameState = structuredClone(g0);
+  const S = e.data.stations;
+  const rng = new Rng(g.rng);
+  const card = g.seekerHand[index];
+  // Final Approach: powers are locked
+  if (!card || g0.endgame) return { state: g0, message: '' };
+  g.seekerHand.splice(index, 1);
+  let message = '';
+  let removed: number | undefined;
+  let detail: string | undefined;
+  switch (card) {
+    case 'express':
+      g.effects.express = true;
+      message = 'Express Pass ready: no waiting on your next ride.';
+      break;
+    case 'freeAsk':
+      g.effects.freeAsk = true;
+      message = 'Your next question is free.';
+      break;
+    case 'shield':
+      g.effects.shield = true;
+      message = 'Shield up: the next curse will be blocked.';
+      break;
+    case 'cleanse': {
+      const had = (g.curse ? 1 : 0) + (g.amnesia && g.qCount < g.amnesia.until ? 1 : 0);
+      g.curse = null;
+      g.amnesia = null;
+      message = had ? 'Curses cleared.' : 'No curse was active; nothing to clear.';
+      break;
+    }
+    case 'refund': {
+      const r = Math.min(15, g.time);
+      g.time -= r;
+      message = `${r} minutes refunded.`;
+      break;
+    }
+    case 'scout': {
+      const pool = g.candidates.filter((c) => c !== g.hide);
+      const n = Math.max(1, Math.floor(g.candidates.length * 0.2));
+      const out = new Set(rng.shuffle(pool).slice(0, Math.min(n, pool.length)));
+      g.candidates = g.candidates.filter((c) => !out.has(c));
+      removed = out.size;
+      message = `Your scout rules out ${out.size.toLocaleString('en')} stations.`;
+      break;
+    }
+    case 'compass': {
+      const here = S[g.here];
+      const sec = bearingSector(here, S[g.hide]);
+      const before = g.candidates.length;
+      g.candidates = g.candidates.filter((c) => bearingSector(here, S[c]) === sec);
+      removed = before - g.candidates.length;
+      detail = DIRS[sec];
+      message = `The compass points ${DIRS[sec]}. ${removed.toLocaleString('en')} stations ruled out.`;
+      break;
+    }
+  }
+  g.log.push({ t: 'power', card, detail, removed, time: g.time });
+  checkEndgame(g);
+  g.rng = rng.state;
+  return { state: g, message };
+}
+
+export function giveUp(g0: GameState): GameState {
+  const g: GameState = structuredClone(g0);
+  g.status = 'gaveup';
+  g.log.push({ t: 'giveup', time: g.time });
+  return g;
+}
+
+export function bonusMinutes(g: GameState): number {
+  return g.hand.reduce((a, c) => a + (CARD_INFO[c].type === 'bonus' ? CARD_INFO[c].minutes ?? 0 : 0), 0);
+}
+
+export function finalTime(g: GameState): number {
+  return g.time + bonusMinutes(g);
+}
+
+export { buildQuestions, shortestTree, journeyTo };

@@ -1,0 +1,57 @@
+export type CardKind = 'bonus5' | 'bonus10' | 'bonus20' | 'cancelled' | 'signal' | 'amnesia' | 'veto';
+
+export const CARD_INFO: Record<CardKind, { name: string; type: 'bonus' | 'curse' | 'action'; text: string; minutes?: number }> = {
+  bonus5: { name: 'Time bonus S', type: 'bonus', text: '+5 min on your final time if the hider still holds it.', minutes: 5 },
+  bonus10: { name: 'Time bonus M', type: 'bonus', text: '+10 min on your final time if the hider still holds it.', minutes: 10 },
+  bonus20: { name: 'Time bonus L', type: 'bonus', text: '+20 min on your final time if the hider still holds it.', minutes: 20 },
+  cancelled: { name: 'Cancelled train', type: 'curse', text: 'Your next ride takes 45 min longer.', minutes: 45 },
+  signal: { name: 'Signal failure', type: 'curse', text: 'On your next ride all waiting times are doubled.' },
+  amnesia: { name: 'Amnesia', type: 'curse', text: 'One question category is locked for your next 3 questions.' },
+  veto: { name: 'Veto', type: 'action', text: 'The hider refuses to answer. You pay half the cost; the question is locked for 3 questions.' },
+};
+
+export const DECK: CardKind[] = [
+  ...Array(10).fill('bonus5'),
+  ...Array(6).fill('bonus10'),
+  ...Array(3).fill('bonus20'),
+  ...Array(3).fill('cancelled'),
+  ...Array(3).fill('signal'),
+  ...Array(2).fill('amnesia'),
+  ...Array(3).fill('veto'),
+];
+
+export const HAND_LIMIT = 6;
+
+export function cardValue(k: CardKind): number {
+  // used for discarding when over the hand limit: lowest value goes first
+  return { bonus5: 1, bonus10: 2, bonus20: 4, veto: 3, cancelled: 0, signal: 0, amnesia: 0 }[k];
+}
+
+// ---------------------------------------------------------------- seeker powers
+// Earned by asking good questions (an answer that rules out a big share of the map).
+export type SeekerKind = 'express' | 'freeAsk' | 'scout' | 'shield' | 'cleanse' | 'compass' | 'refund';
+
+export const SEEKER_INFO: Record<SeekerKind, { name: string; text: string; icon: string }> = {
+  express: { name: 'Express Pass', text: 'Your next ride has no waiting time: the train is already on the platform.', icon: 'zap' },
+  freeAsk: { name: 'Free Question', text: 'Your next question costs no game time.', icon: 'ticket' },
+  scout: { name: 'Local Scout', text: 'A local tip rules out a fifth of the stations still possible, at random. Never the hiding spot.', icon: 'binoculars' },
+  shield: { name: 'Shield', text: 'Blocks the next curse the hider plays.', icon: 'shield' },
+  cleanse: { name: 'Clear Signal', text: 'Removes every curse that is active on you right now.', icon: 'sparkles' },
+  compass: { name: 'Compass', text: 'Reveals whether the hider is north, east, south or west of you. Everything in the other three directions is ruled out.', icon: 'compass' },
+  refund: { name: 'Time Refund', text: 'Takes 15 minutes off your game time.', icon: 'rewind' },
+};
+
+export const SEEKER_DECK: SeekerKind[] = [
+  ...Array(4).fill('express'),
+  ...Array(3).fill('freeAsk'),
+  ...Array(3).fill('scout'),
+  ...Array(3).fill('shield'),
+  ...Array(2).fill('cleanse'),
+  ...Array(2).fill('compass'),
+  ...Array(2).fill('refund'),
+];
+
+export const SEEKER_HAND_LIMIT = 4;
+/** share of the remaining stations an answer must rule out to earn a power */
+export const REWARD_ONE = 0.25;
+export const REWARD_TWO = 0.6;

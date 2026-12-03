@@ -1,0 +1,1028 @@
+import { useEffect, useMemo, useRef, useState } from 'react';
+import { CARD_INFO, SEEKER_INFO, type CardKind, type SeekerKind } from '../engine/cards';
+import { fmtKm, fmtTime, stDist, type Station } from '../engine/data';
+import {
+  ask, askContext, askPhoto, availability, bonusMinutes, dailyNumber, finalTime, giveUp, letterQuestions, photoUsed, playPower, playSplit, preview, questionCost,
+  ride, rideMinutes, splitPlan, thermoUsed, windowSweep, ENDGAME_AT, PHOTO_COST, PHOTO_INFO, PHOTO_KINDS, POWER_UNLOCK,
+  type Engine, type GameState, type LogEntry, type Photo, type PhotoKind,
+} from '../engine/game';
+import { fetchPhoto } from '../engine/photo';
+import { CATEGORIES, THERMO_USES, buildQuestions, categoryLocked, type Category, type Question } from '../engine/questions';
+import { journeyTo, shortestTree } from '../engine/routing';
+import { saveDaily, saveGame, streak } from '../storage';
+import Icon from './Icon';
+import MapView, { type Circle, type Preview, type RideAnim } from './MapView';
+
+/** an action the seeker takes; in 1v1 it is sent to the hider's device, which applies it */
+export type SeekerAction =
+  | { type: 'ask'; key: string }
+  | { type: 'ride'; to: number }
+  | { type: 'power'; index: number }
+  | { type: 'split' }
+  | { type: 'photo'; kind: PhotoKind }
+  | { type: 'giveup' };
+
+export interface Remote {
+  /** latest (masked) game state from the hider's device */
+  state: GameState;
+  send: (a: SeekerAction) => void;
+  pending: boolean;
+  opponent: string;
+  /** extra HUD/log content from the 1v1 screen */
+  emotes?: string[];
+  onEmote?: (text: string) => void;
+}
+
+interface Props {
+  engine: Engine;
+  initial: GameState;
+  slot: string | null;
+  onExit: () => void;
+  onNewPractice?: () => void;
+  remote?: Remote;
+}
+
+function powerMessage(l: Extract<LogEntry, { t: 'power' }>): string {
+  switch (l.card) {
+    case 'express': return 'Express Pass ready: no waiting on your next ride.';
+    case 'freeAsk': return 'Your next question is free.';
+    case 'shield': return 'Shield up: the next curse will be blocked.';
+    case 'cleanse': return 'Curses cleared.';
+    case 'refund': return 'Time refunded.';
+    case 'scout': return `Your scout rules out ${(l.removed ?? 0).toLocaleString('en')} stations.`;
+    case 'compass': return `The compass points ${l.detail}. ${(l.removed ?? 0).toLocaleString('en')} stations ruled out.`;
+  }
+}
+
+type Tab = 'ask' | 'ride' | 'powers' | 'final' | 'log';
+type FinalSub = 'window' | 'letters' | 'split';
+type Explain = { kind: 'hider'; card: CardKind; blocked?: boolean } | { kind: 'power'; card: SeekerKind };
+interface Answer { title: string; a: string; cls: 'yes' | 'no' | 'veto' | 'photo'; sub: string; rewards: SeekerKind[]; lost: number; photo?: Photo }
+
+const CAT_ICON: Record<Category, string> = { radar: 'radar', thermo: 'thermo', matching: 'match', measuring: 'measure', transit: 'train', photo: 'camera', name: 'kanji', endgame: 'target' };
+const PHOTO_ICON: Record<PhotoKind, string> = { area: 'image', station: 'eye', statue: 'statue', mountain: 'mountain', shrine: 'torii', castle: 'castle', bridge: 'bridge' };
+export const HIDER_ICON: Record<CardKind, string> = { bonus5: 'bonus', bonus10: 'bonus', bonus20: 'bonus', cancelled: 'cancelled', signal: 'signal', amnesia: 'amnesia', veto: 'veto' };
+
+// "seen" flags for first-time explanations; storage may be unavailable
+function seen(k: string): boolean {
+  try { return localStorage.getItem('hsj:seen:' + k) === '1'; } catch { return false; }
+}
+function markSeen(k: string) {
+  try { localStorage.setItem('hsj:seen:' + k, '1'); } catch { /* ignore */ }
+}
+
+function primaryMode(s: Station, e: Engine): string {
+  const modes = s.lines.map((l) => e.data.lines[l]?.mode);
+  for (const m of ['shinkansen', 'jr', 'subway', 'rail', 'tram', 'monorail']) if (modes.includes(m as never)) return m;
+  return 'rail';
+}
+
+export function HereSign({ s, e, label = 'You are here' }: { s: Station; e: Engine; label?: string }) {
+  const pref = e.data.meta.prefs[s.pref]?.en ?? '';
+  const lineNames = s.lines.map((l) => e.data.lines[l]?.en).filter(Boolean);
+  return (
+    <div className="here-sign" aria-label={`You are at ${s.en}`}>
+      <div className="top">
+        <div className="ja">{s.ja}</div>
+        <div className="en">{s.en}</div>
+      </div>
+      <div className={'bar ' + primaryMode(s, e)} />
+      <div className="foot">
+        <span>{label} · {pref}</span>
+        <span>{lineNames.slice(0, 2).join(' · ')}{lineNames.length > 2 ? ` +${lineNames.length - 2}` : ''}</span>
+      </div>
+    </div>
+  );
+}
+
+/** map geometry for what a question is asking about */
+function targetOf(e: Engine, q: Question, yes: Set<number>): Preview {
+  const S = e.data.stations;
+  const [kind, a, b] = q.key.split(':');
+  const pv: Preview = { yes };
+  if (kind === 'radar') {
+    const h = S[Number(b)];
+    pv.circle = { lat: h.lat, lon: h.lon, km: Number(a), inside: true };
+    pv.points = [{ lat: h.lat, lon: h.lon }];
+  } else if (kind === 'thermo') {
+    const A = S[Number(a)], H = S[Number(b)];
+    const k = Math.cos((((A.lat + H.lat) / 2) * Math.PI) / 180);
+    const mx = (A.lon + H.lon) / 2, my = (A.lat + H.lat) / 2;
+    const dx = (H.lon - A.lon) * k, dy = H.lat - A.lat;
+    const n = Math.hypot(dx, dy) || 1;
+    const px = -dy / n, py = dx / n;
+    pv.line = [[mx - (px * 20) / k, my - py * 20], [mx + (px * 20) / k, my + py * 20]];
+    pv.points = [{ lat: A.lat, lon: A.lon }, { lat: H.lat, lon: H.lon }];
+  } else if (a === 'air' && (kind === 'meas' || kind === 'match')) {
+    // name the major airports on the map; yours is marked
+    const h = S[Number(b)];
+    pv.labels = e.data.meta.airports.map((ap, i) => ({ lat: ap.lat, lon: ap.lon, text: ap.en.replace(/ \((Tokyo|Osaka) Intl\)| Intl| Airport/g, '') + ' Airport', mine: i === h.air[0] }));
+  } else if (a === 'city' && (kind === 'meas' || kind === 'match')) {
+    const h = S[Number(b)];
+    pv.labels = e.data.meta.cities.map((c, i) => ({ lat: S[c.node].lat, lon: S[c.node].lon, text: c.en, mine: i === h.city[0] }));
+  } else if (kind === 'match' && (a === 'pref' || a === 'region')) {
+    const h = S[Number(b)];
+    const P = e.data.meta.prefs;
+    pv.prefs = a === 'pref' ? [h.pref] : P.map((_, i) => i).filter((i) => P[i].region === P[h.pref].region);
+  }
+  return pv;
+}
+
+/** where to point the camera for a pinned question */
+function cameraFor(e: Engine, q: Question, here: Station): { lat: number; lon: number; zoom?: number } | null {
+  const S = e.data.stations;
+  const [kind, a, b] = q.key.split(':');
+  if (kind === 'radar') return { lat: here.lat, lon: here.lon, zoom: Math.max(3.8, Math.min(11, 10.6 - Math.log2(Number(a) / 2.5))) };
+  if (kind === 'thermo') {
+    const A = S[Number(a)], H = S[Number(b)];
+    return { lat: (A.lat + H.lat) / 2, lon: (A.lon + H.lon) / 2, zoom: Math.max(4, Math.min(10, 9.5 - Math.log2(Math.max(1, stDist(A, H)) / 10))) };
+  }
+  if (kind === 'match' && a === 'pref') return { lat: here.lat, lon: here.lon, zoom: 6.6 };
+  if (a === 'air' || a === 'city') return { lat: here.lat, lon: here.lon, zoom: 5.6 };
+  if (kind === 'match' && a === 'region') return { lat: here.lat, lon: here.lon, zoom: 5.4 };
+  return null;
+}
+
+export default function Game({ engine: E, initial, slot, onExit, onNewPractice, remote }: Props) {
+  const [g, setG] = useState<GameState>(initial);
+  useEffect(() => { if (remote) setG(remote.state); }, [remote?.state]);  // eslint-disable-line react-hooks/exhaustive-deps
+  const busy = !!remote?.pending;
+  const [tab, setTab] = useState<Tab>('ask');
+  const [cat, setCat] = useState<Category>('radar');
+  const [selKey, setSelKey] = useState<string | null>(null); // pinned (toggled) question
+  const [hoverKey, setHoverKey] = useState<string | null>(null);
+  const [answer, setAnswer] = useState<Answer | null>(null);
+  const [dest, setDest] = useState<number | null>(null);
+  const [query, setQuery] = useState('');
+  const [powerSel, setPowerSel] = useState<number | null>(null);
+  const [toast, setToast] = useState<{ text: string; good?: boolean } | null>(null);
+  const [focus, setFocus] = useState<{ lat: number; lon: number; zoom?: number } | null>(null);
+  const [showEnd, setShowEnd] = useState(initial.status !== 'playing');
+  const [explain, setExplain] = useState<Explain[]>([]);
+  const [finalSub, setFinalSub] = useState<FinalSub>('window');
+  const [splitSel, setSplitSel] = useState(false);
+  const [finalIntro, setFinalIntro] = useState(false);
+  const [spotted, setSpotted] = useState<number | null>(null);
+  const [photoSel, setPhotoSel] = useState<PhotoKind | null>(null);
+  const [photoBusy, setPhotoBusy] = useState(false);
+  const [anim, setAnim] = useState<RideAnim | null>(null);
+  const S = E.data.stations;
+  const here = S[g.here];
+  const ended = g.status !== 'playing';
+
+  useEffect(() => { if (slot) saveGame(slot, g); }, [g, slot]);
+  useEffect(() => {
+    if (!toast) return;
+    const t = setTimeout(() => setToast(null), 3200);
+    return () => clearTimeout(t);
+  }, [toast]);
+
+  const tree = useMemo(() => shortestTree(E.net, g.here), [E, g.here]);
+  const ctx = useMemo(() => askContext(E, g, tree), [E, g, tree]);
+  const questions = useMemo(() => buildQuestions(ctx), [ctx]);
+  const letters = useMemo(() => (g.endgame ? letterQuestions(E, g) : []), [E, g]);
+  const qByKey = useMemo(() => new Map([...questions, ...letters].map((q) => [q.key, q])), [questions, letters]);
+  const candSet = useMemo(() => new Set(g.candidates), [g.candidates]);
+  const journey = useMemo(() => (dest != null && dest !== g.here ? journeyTo(E.net, tree, dest) : null), [E, tree, dest, g.here]);
+  const circles: Circle[] = useMemo(() => {
+    const out: Circle[] = [];
+    for (const l of g.log) {
+      if (l.t === 'ask' && l.cat === 'radar') {
+        const [, r, at] = l.key.split(':');
+        const s = S[Number(at)];
+        out.push({ lat: s.lat, lon: s.lon, km: Number(r), inside: l.answer.startsWith('Yes') });
+      }
+    }
+    return out;
+  }, [g.log, S]);
+
+  const selQ = selKey ? qByKey.get(selKey) ?? null : null;
+  const qTab = tab === 'ask' || tab === 'final';
+  const shownQ = qTab ? (hoverKey ? qByKey.get(hoverKey) ?? null : selQ) : null;
+  const split = useMemo(() => (shownQ && !ended ? preview(E, g, shownQ) : null), [shownQ, E, g, ended]);
+  const plan = useMemo(() => (g.endgame && !g.splitUsed && !ended && g.candidates.length > 1 ? splitPlan(E, g) : null), [E, g, ended]);
+  const pv = useMemo((): Preview | null => {
+    if (tab === 'final' && splitSel && plan) return { yes: plan.first, line: plan.line };
+    return shownQ && split ? targetOf(E, shownQ, split.yes) : null;
+  }, [shownQ, split, E, tab, splitSel, plan]);
+  // Final Approach: how many possible stations each ride would sweep from the window
+  const sweeps = useMemo(() => {
+    if (!g.endgame || ended) return [] as { id: number; n: number }[];
+    return g.candidates.filter((c) => c !== g.here && isFinite(tree.time[c])).map((id) => {
+      const j = journeyTo(E.net, tree, id);
+      const w = j ? windowSweep(g, j) : null;
+      return { id, n: w ? w.swept.size + (w.spotted != null ? 1 : 0) : 0 };
+    }).sort((a, b) => b.n - a.n || tree.time[a.id] - tree.time[b.id]);
+  }, [g, E, tree, ended]);
+
+  // ---------------------------------------------------------------- first-time explanations
+  const queueExplain = (items: Explain[]) => {
+    const fresh = items.filter((x) => !seen(`${x.kind}:${x.card}`));
+    const uniq = fresh.filter((x, i) => fresh.findIndex((y) => y.kind === x.kind && y.card === x.card) === i);
+    if (uniq.length) setExplain((q) => [...q, ...uniq]);
+  };
+  const closeExplain = () => {
+    const x = explain[0];
+    if (x) markSeen(`${x.kind}:${x.card}`);
+    setExplain((q) => q.slice(1));
+  };
+
+  // ---------------------------------------------------------------- actions
+  const clearFocusCards = () => { setSelKey(null); setAnswer(null); setDest(null); setPowerSel(null); setSplitSel(false); setPhotoSel(null); };
+
+  const toggleQuestion = (q: Question) => {
+    if (selKey === q.key) { setSelKey(null); return; }
+    clearFocusCards();
+    setSelKey(q.key);
+    const cam = cameraFor(E, q, here);
+    if (cam) setFocus(cam);
+  };
+
+  // ---------------------------------------------------------------- reactions: everything the UI shows after an
+  // action is read from the new log entries, so it works the same for local play and for 1v1 (state from the network)
+  const prev = useRef<GameState>(initial);
+  useEffect(() => {
+    const p = prev.current;
+    prev.current = g;
+    if (p === g || p.seedKey !== g.seedKey || g.log.length <= p.log.length) return;
+    const fresh = g.log.slice(p.log.length);
+    const explainItems: Explain[] = [];
+    let toastMsg: { text: string; good?: boolean } | null = null;
+    for (const l of fresh) {
+      if (l.t === 'ask') {
+        setAnswer({
+          title: l.text, a: l.answer, cls: l.raw === 'y' ? 'yes' : 'no',
+          sub: l.removed ? `${l.removed.toLocaleString('en')} stations ruled out · ${l.left.toLocaleString('en')} still possible` : 'No station ruled out',
+          rewards: [], lost: 0,
+        });
+      } else if (l.t === 'veto') {
+        setAnswer({ title: l.text, a: 'Vetoed', cls: 'veto', sub: `The hider refuses to answer. You pay ${l.cost} min and can ask this again after 3 questions.`, rewards: [], lost: 0 });
+        explainItems.push({ kind: 'hider', card: 'veto' });
+      } else if (l.t === 'photo') {
+        if (l.photo) {
+          setAnswer({
+            title: PHOTO_INFO[l.kind].ask, a: PHOTO_INFO[l.kind].name, cls: 'photo', photo: l.photo,
+            sub: l.photo.km != null ? `This is ${l.photo.km < 1 ? `${Math.round(l.photo.km * 1000)} m` : `${l.photo.km} km`} from the hiding spot.` : 'No station ruled out: look for clues.',
+            rewards: [], lost: 0,
+          });
+        } else {
+          toastMsg = { text: `No photo for “${PHOTO_INFO[l.kind].name}” near this spot. No time charged; try another.` };
+        }
+      } else if (l.t === 'reward' && l.unlock && !g.endgame) {
+        toastMsg = { text: `Powers unlocked below ${POWER_UNLOCK} stations: you get ${l.cards.map((c) => SEEKER_INFO[c].name).join(', ')}!`, good: true };
+        for (const c of l.cards) explainItems.push({ kind: 'power', card: c });
+      } else if (l.t === 'reward') {
+        setAnswer((a) => (a ? { ...a, rewards: l.cards, lost: l.lost } : a));
+        for (const c of l.cards) explainItems.push({ kind: 'power', card: c });
+      } else if (l.t === 'curse') {
+        toastMsg = { text: `The hider plays ${CARD_INFO[l.card].name}!` };
+        explainItems.push({ kind: 'hider', card: l.card });
+      } else if (l.t === 'blocked') {
+        toastMsg = { text: `Your Shield blocked ${CARD_INFO[l.card].name}!`, good: true };
+        explainItems.push({ kind: 'hider', card: l.card, blocked: true });
+      } else if (l.t === 'shift' && remote) {
+        toastMsg = { text: `Another hour gone: ${remote.opponent} draws a card.` };
+      } else if (l.t === 'ride') {
+        setDest(null);
+        setQuery('');
+        // play the journey: 1 hour of travel = 1 second of animation
+        const path = journeyTo(E.net, shortestTree(E.net, l.from), l.to)?.path ?? [l.from, l.to];
+        const la = path.map((i) => S[i].lat), lo = path.map((i) => S[i].lon);
+        const span = Math.max(Math.max(...lo) - Math.min(...lo), (Math.max(...la) - Math.min(...la)) * 1.4, 0.05);
+        setFocus({ lat: (Math.min(...la) + Math.max(...la)) / 2, lon: (Math.min(...lo) + Math.max(...lo)) / 2, zoom: Math.max(4, Math.min(12, Math.log2(360 / span) - 1)) });
+        setAnim({ path, ms: Math.max(600, ((l.minutes + (l.extra ?? 0) - (l.saved ?? 0)) / 60) * 2000), key: g.log.length });
+        if (g.status === 'playing') {
+          const bits = [`${S[l.to].en}: nobody here`];
+          if (l.swept) bits.push(`${l.swept} more ruled out from the window`);
+          toastMsg = { text: bits.join(' · '), good: !!l.swept };
+          if (!p.endgame) setTab('ask');
+          // the "someone familiar" moment only exists in Final Approach
+          if (p.endgame && l.spotted != null) setSpotted(l.spotted);
+        }
+      } else if (l.t === 'power') {
+        setPowerSel(null);
+        toastMsg = { text: powerMessage(l), good: true };
+      } else if (l.t === 'split') {
+        setSplitSel(false);
+        setFinalSub('window');
+        toastMsg = { text: `Split: ${l.text}. ${l.removed} stations ruled out.`, good: true };
+      } else if (l.t === 'endgame' && g.status === 'playing') {
+        setFinalIntro(true);
+        setTab('final');
+      } else if (l.t === 'found' || l.t === 'giveup') {
+        finish(g);
+      }
+    }
+    if (toastMsg) setToast(toastMsg);
+    if (explainItems.length) queueExplain(explainItems);
+    if (g.seekerHand.length === 0 && tab === 'powers') setTab('ask');
+  }, [g]);  // eslint-disable-line react-hooks/exhaustive-deps
+
+  /** run an action locally, or send it to the hider's device in 1v1 */
+  const act = (a: SeekerAction, local: () => GameState) => {
+    if (busy) return;
+    if (remote) remote.send(a);
+    else setG(local());
+  };
+
+  const doAsk = (q: Question) => {
+    setSelKey(null);
+    setHoverKey(null);
+    act({ type: 'ask', key: q.key }, () => ask(E, g, q).state);
+  };
+
+  const doPhoto = (kind: PhotoKind) => {
+    if (busy || photoBusy) return;
+    setPhotoSel(null);
+    if (remote) { remote.send({ type: 'photo', kind }); return; }
+    setPhotoBusy(true);
+    fetchPhoto(kind, S[g.hide], g.seedKey)
+      .then((ph) => setG((cur) => askPhoto(cur, kind, ph)))
+      .finally(() => setPhotoBusy(false));
+  };
+
+  const finish = (ng: GameState) => {
+    if (ng.mode === 'daily') {
+      saveDaily({
+        dateKey: ng.seedKey.replace('daily:', ''), final: finalTime(ng), found: ng.status === 'found',
+        asks: ng.log.filter((l) => l.t === 'ask' || l.t === 'veto').length, rides: ng.log.filter((l) => l.t === 'ride').length,
+        station: S[ng.hide].en,
+      });
+    }
+    if (!remote) setShowEnd(true);
+  };
+
+  const doRide = () => {
+    if (!journey) return;
+    act({ type: 'ride', to: journey.to }, () => ride(E, g, journey));
+  };
+
+  const doPower = (i: number) => act({ type: 'power', index: i }, () => playPower(E, g, i).state);
+
+  // frame the stations still possible
+  const fitCandidates = () => {
+    if (!g.candidates.length) return;
+    const la = g.candidates.map((i) => S[i].lat), lo = g.candidates.map((i) => S[i].lon);
+    const [a, b, c, d] = [Math.min(...la), Math.max(...la), Math.min(...lo), Math.max(...lo)];
+    const span = Math.max(d - c, (b - a) * 1.4, 0.04);
+    setFocus({ lat: (a + b) / 2, lon: (c + d) / 2, zoom: Math.max(4, Math.min(12, Math.log2(360 / span) - 0.9)) });
+  };
+
+  const doSplit = () => act({ type: 'split' }, () => playSplit(E, g).state);
+
+  const doGiveUp = () => {
+    if (!confirm(remote ? `Give up this round? ${remote.opponent} gets the time so far plus 60 min.` : 'Give up and reveal the hiding spot?')) return;
+    act({ type: 'giveup' }, () => giveUp(g));
+  };
+
+  const select = (id: number) => {
+    if (ended) return;
+    clearFocusCards();
+    setDest(id);
+    if (tab !== 'final') setTab('ride');
+  };
+
+  useEffect(() => {
+    const onKey = (ev: KeyboardEvent) => { if (ev.key === 'Escape') clearFocusCards(); };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, []);
+
+  // ---------------------------------------------------------------- ride search
+  const results = useMemo(() => {
+    const q = query.trim().toLowerCase();
+    if (!q) return [...g.candidates].filter((c) => c !== g.here).sort((a, b) => tree.time[a] - tree.time[b]).slice(0, 12);
+    const qj = query.trim();
+    const rank = (id: number) => {
+      const s = S[id];
+      const en = s.en.toLowerCase();
+      if (en === q || s.ja === qj) return 0;
+      if (en.startsWith(q) || s.ja.startsWith(qj)) return 1;
+      if (en.includes(q) || s.ja.includes(qj)) return 2;
+      return -1;
+    };
+    return E.data.playable.filter((id) => rank(id) >= 0)
+      .sort((a, b) => rank(a) - rank(b) || Number(candSet.has(b)) - Number(candSet.has(a)) || tree.time[a] - tree.time[b])
+      .slice(0, 16);
+  }, [query, g.candidates, tree, E, S, candSet, g.here]);
+
+  const bonus = bonusMinutes(g);
+  const amnesiaOn = g.amnesia && g.qCount < g.amnesia.until;
+  const catInfo = CATEGORIES.find((c) => c.id === cat)!;
+  const hint =
+    tab === 'ask' ? (cat === 'thermo' ? `${catInfo.hint} ${Math.max(0, THERMO_USES - thermoUsed(g))} of ${THERMO_USES} left.` : catInfo.hint)
+      : tab === 'ride' ? 'Tap a station on the map or pick one below.'
+        : tab === 'powers' ? (g.endgame ? 'Final Approach: powers are locked for the rest of the game.' : g.candidates.length >= POWER_UNLOCK ? `Powers unlock below ${POWER_UNLOCK} stations left.` : 'Earned by questions that rule out 25% or more of the stations left.')
+          : tab === 'final' ? (finalSub === 'window' ? 'Rides rule out every possible station your train stops at.' : finalSub === 'letters' ? 'First letter of the station’s English name. 10 min each.' : 'One free use: which half of the map is the hider in?')
+          : `${g.log.filter((l) => l.t === 'ask').length} questions · ${g.log.filter((l) => l.t === 'ride').length} rides`;
+
+  const mapPreview = pv;
+
+  return (
+    <div className={'game' + (g.endgame && !ended ? ' endgame' : '')}>
+      <MapView
+        data={E.data} candidates={candSet} here={g.here} selected={dest} reveal={ended ? g.hide : null}
+        route={journey?.path ?? null} circles={circles} onSelect={select} focus={focus} preview={mapPreview} anim={anim}
+      />
+
+      <header className="hud glass">
+        <button className="iconbtn" onClick={onExit} aria-label="Back to start"><Icon name="back" /></button>
+        <div className="stat"><b>{fmtTime(g.time)}</b><span>Game time</span></div>
+        <div className="sep" />
+        <div className="stat"><b className="red">{g.candidates.length.toLocaleString('en')}</b><span>Possible</span></div>
+        <div className="spacer" />
+        {remote && <span className="role-pill" title={`You are seeking ${remote.opponent}`}><Icon name="search" size={14} /><span className="lbl">Seeking {remote.opponent}</span></span>}
+        <div className="chips">
+          {g.endgame && !ended && <span className="fx final"><Icon name="target" size={14} /><span className="lbl">Final<span className="lbl-x"> approach</span></span></span>}
+          {g.curse && <span className="fx bad" title={CARD_INFO[g.curse].text}><Icon name={HIDER_ICON[g.curse]} size={14} /><span className="lbl">{CARD_INFO[g.curse].name}</span></span>}
+          {amnesiaOn && <span className="fx bad" title={CARD_INFO.amnesia.text}><Icon name="amnesia" size={14} /><span className="lbl">Amnesia</span></span>}
+          {g.effects.express && <span className="fx good" title={SEEKER_INFO.express.text}><Icon name="zap" size={14} /><span className="lbl">Express</span></span>}
+          {g.effects.freeAsk && <span className="fx good" title={SEEKER_INFO.freeAsk.text}><Icon name="ticket" size={14} /><span className="lbl">Free ask</span></span>}
+          {g.effects.shield && <span className="fx good" title={SEEKER_INFO.shield.text}><Icon name="shield" size={14} /><span className="lbl">Shield</span></span>}
+          <span className="hiderhand" title={`The hider holds ${g.hand.length} card(s)`}>
+            {Array.from({ length: g.hand.length }).map((_, i) => <i key={i} />)}
+            <span>{g.hand.length ? 'hider' : ''}</span>
+          </span>
+        </div>
+      </header>
+
+      <HereSign s={here} e={E} />
+      <div className="legend glass">
+        <span><i style={{ background: '#0c0a08' }} />Still possible</span>
+        <span><i style={{ background: '#d3d3d3' }} />Ruled out</span>
+        <span><i style={{ background: '#e4f222', boxShadow: '0 0 0 1px #0c0a08' }} />Targeted</span>
+        <span><i style={{ background: '#e4f222', boxShadow: '0 0 0 2px #0c0a08' }} />You</span>
+      </div>
+      {busy && <div className="toast" role="status">Waiting for {remote?.opponent}’s answer…</div>}
+      {photoBusy && <div className="toast" role="status">The hider is taking a picture…</div>}
+      {!busy && !photoBusy && toast && <div className={'toast' + (toast.good ? ' good' : '')} role="status">{toast.text}</div>}
+
+      {/* ------------------------------------------------ focus cards (above the dock) */}
+      {qTab && answer && (
+        <section className="focus glass" aria-live="polite">
+          <div className="head">
+            <div className="grow">
+              <div className="kicker"><Icon name="ask" size={14} />{remote ? `${remote.opponent} answers` : 'The hider answers'}</div>
+              <div className="small muted" style={{ marginTop: 4 }}>“{answer.title}”</div>
+              <div className={'answer-a ' + answer.cls}>{answer.a}</div>
+              {answer.photo && <PhotoView p={answer.photo} reveal={ended} />}
+              <div className="small muted">{answer.sub}</div>
+            </div>
+            <button className="x" onClick={() => setAnswer(null)} aria-label="Close"><Icon name="close" size={18} /></button>
+          </div>
+          {answer.rewards.length > 0 && (
+            <div className="reward">
+              <Icon name="cards" size={22} />
+              <span>
+                <b>Great question!</b> You earned {answer.rewards.map((c) => SEEKER_INFO[c].name).join(' and ')}.{' '}
+                <button className="btn violet" style={{ minHeight: 32, padding: '4px 10px', marginLeft: 4 }} onClick={() => { setAnswer(null); setTab('powers'); }}>Open powers</button>
+              </span>
+            </div>
+          )}
+          {answer.lost > 0 && <div className="small muted" style={{ marginTop: 8 }}>Your hand is full ({4} max): {answer.lost} power{answer.lost > 1 ? 's' : ''} lost.</div>}
+        </section>
+      )}
+
+      {qTab && !answer && selQ && (
+        <section className="focus glass">
+          <div className="head">
+            <div className="grow">
+              <div className="kicker"><Icon name={CAT_ICON[selQ.cat]} size={14} />{CATEGORIES.find((c) => c.id === selQ.cat)?.label ?? 'First letter'} · targets highlighted</div>
+              <div className="qtext">“{selQ.ask}”</div>
+            </div>
+            <button className="x" onClick={() => setSelKey(null)} aria-label="Close"><Icon name="close" size={18} /></button>
+          </div>
+          {split && (
+            <div className="split">
+              <div className="yes"><b>{split.yes.size.toLocaleString('en')}</b><span>left if Yes</span></div>
+              <div><b>{split.no.toLocaleString('en')}</b><span>left if No</span></div>
+            </div>
+          )}
+          {(() => {
+            const why = ended ? 'game over' : availability(E, g, selQ, ctx);
+            const cost = questionCost(g, selQ);
+            return (
+              <>
+                {why && <div className="warn">Not available: {why}.</div>}
+                <div className="row">
+                  <button className="btn primary" disabled={!!why} onClick={() => doAsk(selQ)}>
+                    <Icon name="ask" size={18} />{cost ? `Ask · +${cost} min` : 'Ask · free'}
+                  </button>
+                  <span className="small muted">The hider then draws {selQ.draws} card{selQ.draws > 1 ? 's' : ''}.</span>
+                </div>
+              </>
+            );
+          })()}
+        </section>
+      )}
+
+      {tab === 'ask' && !answer && photoSel && (
+        <section className="focus glass">
+          <div className="head">
+            <div className="grow">
+              <div className="kicker"><Icon name="camera" size={14} />Take a picture · once per game</div>
+              <div className="qtext">“{PHOTO_INFO[photoSel].ask}”</div>
+              <p className="small muted" style={{ margin: '0 0 12px', lineHeight: 1.5 }}>{PHOTO_INFO[photoSel].text} Photos come from Wikimedia Commons; place names and captions are hidden.</p>
+            </div>
+            <button className="x" onClick={() => setPhotoSel(null)} aria-label="Close"><Icon name="close" size={18} /></button>
+          </div>
+          {photoUsed(g, photoSel) && <div className="warn">Not available: already used.</div>}
+          <div className="row">
+            <button className="btn primary" disabled={ended || photoBusy || busy || photoUsed(g, photoSel)} onClick={() => doPhoto(photoSel)}>
+              <Icon name="camera" size={18} />{g.effects.freeAsk ? 'Ask · free' : `Ask · +${PHOTO_COST} min`}
+            </button>
+            <span className="small muted">The hider then draws 1 card. Free if no photo exists.</span>
+          </div>
+        </section>
+      )}
+
+      {(tab === 'ride' || tab === 'final') && dest != null && (
+        <section className="focus glass">
+          <div className="head">
+            <div className="grow">
+              <div className="kicker"><Icon name="ride" size={14} />Ride to · {candSet.has(dest) ? 'still possible' : 'already ruled out'} · {fmtKm(stDist(here, S[dest]))} away</div>
+              <div className="qtext" style={{ marginBottom: 4 }}>{S[dest].en} <span className="jp muted" style={{ fontWeight: 500 }}>{S[dest].ja}</span></div>
+            </div>
+            <button className="x" onClick={() => setDest(null)} aria-label="Close"><Icon name="close" size={18} /></button>
+          </div>
+          {dest === g.here && <div className="warn">You are already at {here.en}.</div>}
+          {journey && (() => {
+            const rm = rideMinutes(g, journey);
+            return (
+              <>
+                {g.curse && <div className="warn">{CARD_INFO[g.curse].name}: {CARD_INFO[g.curse].text}{rm.extra ? ` (+${rm.extra} min)` : ''}</div>}
+                {rm.saved > 0 && <div className="good-note">Express Pass: {rm.saved} min of waiting skipped.</div>}
+                {g.endgame && (() => {
+                  const ws = windowSweep(g, journey);
+                  return ws.swept.size || ws.spotted != null
+                    ? <div className="final-note"><Icon name="eye" size={16} />From the window: this ride checks {ws.swept.size + (ws.spotted != null ? 1 : 0)} possible station{ws.swept.size + (ws.spotted != null ? 1 : 0) > 1 ? 's' : ''} on the way.</div>
+                    : null;
+                })()}
+                <ul className="legs">
+                  {journey.legs.map((l, i) => {
+                    const L = l.line >= 0 ? E.data.lines[l.line] : null;
+                    return (
+                      <li key={i}>
+                        <span className={'bar ' + (L ? L.mode : 'walk')} />
+                        <span>
+                          <b>{L ? L.en : 'Walk'}</b>{L && <span className="sub"> · {L.op}</span>}
+                          <div className="sub">{S[l.from].en} → {S[l.to].en}{l.stops ? ` · ${l.stops} stop${l.stops > 1 ? 's' : ''}` : ''}{l.wait ? ` · wait ~${Math.round(l.wait)} min` : ''}</div>
+                        </span>
+                        <span className="mins">{Math.round(l.minutes)}′</span>
+                      </li>
+                    );
+                  })}
+                </ul>
+                <button className="btn primary" onClick={doRide}><Icon name="ride" size={18} />Ride · +{fmtTime(rm.total)}</button>
+              </>
+            );
+          })()}
+        </section>
+      )}
+
+      {tab === 'final' && splitSel && plan && (
+        <section className="focus glass final-card">
+          <div className="head">
+            <div className="grow">
+              <div className="kicker" style={{ color: 'var(--amber)' }}><Icon name="target" size={14} />Split · 1 use · free</div>
+              <div className="qtext">“Are you in the {plan.labels[0]} or the {plan.labels[1]} half?”</div>
+            </div>
+            <button className="x" onClick={() => setSplitSel(false)} aria-label="Close"><Icon name="close" size={18} /></button>
+          </div>
+          <div className="split">
+            <div className="yes"><b>{plan.first.size}</b><span>{plan.labels[0]} half (highlighted)</span></div>
+            <div><b>{g.candidates.length - plan.first.size}</b><span>{plan.labels[1]} half</span></div>
+          </div>
+          <button className="btn amber" onClick={doSplit}><Icon name="target" size={18} />Use Split · free</button>
+        </section>
+      )}
+
+      {tab === 'powers' && powerSel != null && g.seekerHand[powerSel] && (() => {
+        const k = g.seekerHand[powerSel];
+        return (
+          <section className="focus glass">
+            <div className="head">
+              <div className="grow">
+                <div className="kicker" style={{ color: 'var(--violet)' }}><Icon name={SEEKER_INFO[k].icon} size={14} />Your power</div>
+                <div className="qtext" style={{ marginBottom: 4 }}>{SEEKER_INFO[k].name}</div>
+                <p className="small muted" style={{ margin: '0 0 12px', lineHeight: 1.5 }}>{SEEKER_INFO[k].text}</p>
+              </div>
+              <button className="x" onClick={() => setPowerSel(null)} aria-label="Close"><Icon name="close" size={18} /></button>
+            </div>
+            {g.endgame && <div className="warn">Locked: powers can’t be used in the Final Approach.</div>}
+            <button className="btn violet" disabled={ended || g.endgame} onClick={() => doPower(powerSel)}><Icon name={SEEKER_INFO[k].icon} size={18} />Use {SEEKER_INFO[k].name}</button>
+          </section>
+        );
+      })()}
+
+      {/* ------------------------------------------------ bottom dock: the bottom quarter of the screen */}
+      <nav className="dock glass" aria-label="Actions">
+        <div className="dock-top">
+          <div className="tabs" role="tablist">
+            {([
+              ['ask', 'ask', 'Ask'],
+              ['ride', 'ride', 'Ride'],
+              ['powers', 'cards', 'Powers'],
+              ...(g.endgame ? [['final', 'target', 'Final'] as [Tab, string, string]] : []),
+              ['log', 'log', 'Log'],
+            ] as [Tab, string, string][]).map(([t, ic, label]) => (
+              <button
+                key={t} role="tab" aria-label={label} aria-selected={tab === t} className={'tab' + (tab === t ? ' on' : '') + (t === 'final' ? ' final' : '')}
+                onClick={() => { setTab(t); setHoverKey(null); setSplitSel(false); }}
+              >
+                <Icon name={ic} size={18} />
+                <span className={t === 'powers' || t === 'log' || t === 'final' ? 'lbl-long' : ''}>{label}</span>
+                {t === 'powers' && g.seekerHand.length > 0 && <span className="badge">{g.seekerHand.length}</span>}
+              </button>
+            ))}
+          </div>
+          <div className="dock-hint">{hint}</div>
+        </div>
+
+        <div className="dock-body">
+          {tab === 'ask' && (
+            <>
+              <div className="cats" role="tablist" aria-label="Question categories">
+                {CATEGORIES.map((c) => (
+                  <button
+                    key={c.id} role="tab" aria-selected={cat === c.id}
+                    className={'cat' + (cat === c.id ? ' on' : '') + (categoryLocked(c.id, ctx) ? ' locked' : '')}
+                    onClick={() => setCat(c.id)}
+                  >
+                    <Icon name={CAT_ICON[c.id]} size={16} />{c.label}
+                    {c.id === 'thermo' && <span className={'uses' + (thermoUsed(g) >= THERMO_USES ? ' out' : '')} title={`${THERMO_USES} uses per game`}>{Math.max(0, THERMO_USES - thermoUsed(g))}/{THERMO_USES}</span>}
+                  </button>
+                ))}
+              </div>
+              <div className="strip" onPointerLeave={() => setHoverKey(null)}>
+                {(() => {
+                  const lock = categoryLocked(cat, ctx);
+                  if (lock) return <div className="empty">Locked: {lock}.</div>;
+                  const thermoNote = cat === 'thermo' ? (
+                    <div className="uses-card" key="uses">
+                      <b>{Math.max(0, THERMO_USES - thermoUsed(g))} of {THERMO_USES} left</b>
+                      <span>Thermometer uses</span>
+                      <span className="pips">{Array.from({ length: THERMO_USES }).map((_, i) => <i key={i} className={i < thermoUsed(g) ? 'used' : ''} />)}</span>
+                    </div>
+                  ) : null;
+                  if (cat === 'photo') {
+                    return PHOTO_KINDS.map((k) => {
+                      const used = photoUsed(g, k);
+                      return (
+                        <button key={k} className={'tile' + (used ? ' dim' : '')} aria-pressed={photoSel === k} disabled={ended}
+                          title={PHOTO_INFO[k].ask} onClick={() => { const on = photoSel === k; clearFocusCards(); setPhotoSel(on ? null : k); }}>
+                          <span className="t-title">{PHOTO_INFO[k].name}</span>
+                          {used ? <span className="why">already used</span> : null}
+                          <span className="t-meta"><span className="row" style={{ gap: 4 }}><Icon name={PHOTO_ICON[k]} size={13} />Photo</span><span className={'cost' + (g.effects.freeAsk ? ' free' : '')}>{g.effects.freeAsk ? 'FREE' : `+${PHOTO_COST}′`}</span></span>
+                        </button>
+                      );
+                    });
+                  }
+                  return [thermoNote, ...questions.filter((q) => q.cat === cat).map((q) => {
+                    const why = ended ? 'game over' : availability(E, g, q, ctx);
+                    const cost = questionCost(g, q);
+                    return (
+                      <button
+                        key={q.key} className={'tile' + (why ? ' dim' : '')} aria-pressed={selKey === q.key} disabled={ended}
+                        title={q.ask}
+                        onPointerEnter={(ev) => { if (ev.pointerType === 'mouse') setHoverKey(q.key); }}
+                        onPointerLeave={(ev) => { if (ev.pointerType === 'mouse') setHoverKey(null); }}
+                        onFocus={() => setHoverKey(q.key)}
+                        onBlur={() => setHoverKey(null)}
+                        onClick={() => toggleQuestion(q)}
+                      >
+                        <span className="t-title">{q.group}</span>
+                        {why ? <span className="why">{why}</span> : null}
+                        <span className="t-meta">
+                          <span className="row" style={{ gap: 4 }}><Icon name="target" size={13} />{selKey === q.key ? 'Shown' : 'Preview'}</span>
+                          <span className={'cost' + (cost ? '' : ' free')}>{cost ? `+${cost}′` : 'FREE'}</span>
+                        </span>
+                      </button>
+                    );
+                  })];
+                })()}
+              </div>
+            </>
+          )}
+
+          {tab === 'ride' && (
+            <>
+              <div className="searchwrap">
+                <Icon name="search" size={18} />
+                <input
+                  className="search" aria-label="Find a station" placeholder="Find a station (English or 日本語)…"
+                  value={query} onChange={(ev) => setQuery(ev.target.value)}
+                />
+              </div>
+              <div className="strip">
+                {results.length === 0 && <div className="empty">No station matches “{query}”.</div>}
+                {results.map((id) => (
+                  <button
+                    key={id} className="tile dest" aria-pressed={dest === id}
+                    onClick={() => { clearFocusCards(); setDest(id); setFocus({ lat: S[id].lat, lon: S[id].lon }); }}
+                  >
+                    <span>
+                      <span className="t-title"><span className={'dot' + (candSet.has(id) ? '' : ' out')} />{S[id].en}</span>
+                      <span className="ja">{S[id].ja} · {E.data.meta.prefs[S[id].pref]?.en}</span>
+                    </span>
+                    <span className="t-meta"><span>{candSet.has(id) ? 'Possible' : 'Ruled out'}</span><span className="cost">{isFinite(tree.time[id]) ? fmtTime(tree.time[id]) : '—'}</span></span>
+                  </button>
+                ))}
+              </div>
+            </>
+          )}
+
+          {tab === 'powers' && (
+            <div className="strip">
+              {g.endgame && (
+                <div className="empty">
+                  <b>Locked in the Final Approach.</b> Powers can’t be used or earned once {ENDGAME_AT} or fewer stations are left. Use the <b>Final</b> tab instead.
+                </div>
+              )}
+              {!g.endgame && g.seekerHand.length === 0 && g.candidates.length >= POWER_UNLOCK && (
+                <div className="empty">
+                  <b>Locked.</b> Powers can be earned once fewer than <b>{POWER_UNLOCK}</b> stations are still possible ({g.candidates.length.toLocaleString('en')} now). Then you get one free, and every question that rules out 25% or more of them earns another.
+                </div>
+              )}
+              {!g.endgame && g.seekerHand.length === 0 && g.candidates.length < POWER_UNLOCK && (
+                <div className="empty">
+                  No powers right now. Ask questions that rule out at least <b>25%</b> of the stations still possible to earn one (<b>60%</b> earns two). You can hold 4.
+                </div>
+              )}
+              {g.seekerHand.map((k, i) => (
+                <button key={i} className={'tile power' + (g.endgame ? ' dim' : '')} aria-pressed={powerSel === i} onClick={() => { clearFocusCards(); setPowerSel(powerSel === i ? null : i); }}>
+                  <span className="row" style={{ gap: 8 }}><Icon name={SEEKER_INFO[k].icon} size={20} className="pi" /><span className="t-title">{SEEKER_INFO[k].name}</span></span>
+                  <span className="why" style={{ display: '-webkit-box', WebkitLineClamp: 2, WebkitBoxOrient: 'vertical', overflow: 'hidden' }}>{SEEKER_INFO[k].text}</span>
+                </button>
+              ))}
+            </div>
+          )}
+
+          {tab === 'final' && (
+            <>
+              <div className="cats" role="tablist" aria-label="Final approach tools">
+                {([['window', 'eye', 'Watch from the window'], ['letters', 'kanji', 'First letter'], ['split', 'target', g.splitUsed ? 'Split · used' : 'Split · 1 left']] as [FinalSub, string, string][]).map(([k, ic, label]) => (
+                  <button key={k} role="tab" aria-selected={finalSub === k} className={'cat' + (finalSub === k ? ' on' : '') + (k === 'split' && g.splitUsed ? ' locked' : '')}
+                    onClick={() => { setFinalSub(k); clearFocusCards(); if (k === 'split' && plan) { setSplitSel(true); fitCandidates(); } }}>
+                    <Icon name={ic} size={16} />{label}
+                  </button>
+                ))}
+              </div>
+              <div className="strip" onPointerLeave={() => setHoverKey(null)}>
+                {finalSub === 'window' && sweeps.length === 0 && <div className="empty">No other possible station is reachable.</div>}
+                {finalSub === 'window' && sweeps.map(({ id, n }) => (
+                  <button key={id} className="tile dest" aria-pressed={dest === id}
+                    onClick={() => { clearFocusCards(); setDest(id); setFocus({ lat: S[id].lat, lon: S[id].lon }); }}>
+                    <span>
+                      <span className="t-title"><span className="dot" />{S[id].en}</span>
+                      <span className="ja">{S[id].ja} · {E.data.meta.prefs[S[id].pref]?.en}</span>
+                    </span>
+                    <span className="t-meta">
+                      <span className="row" style={{ gap: 4, color: n ? 'var(--amber)' : undefined }} title={`${n} possible station(s) checked on the way`}><Icon name="eye" size={13} />{n ? `+${n} en route` : 'direct'}</span>
+                      <span className="cost">{fmtTime(tree.time[id])}</span>
+                    </span>
+                  </button>
+                ))}
+                {finalSub === 'letters' && letters.map((q) => {
+                  const why = ended ? 'game over' : availability(E, g, q, ctx);
+                  const cost = questionCost(g, q);
+                  const n = g.candidates.filter((c) => q.answer(S[c]) === 'y').length;
+                  return (
+                    <button key={q.key} className={'tile letter' + (why ? ' dim' : '')} aria-pressed={selKey === q.key} disabled={ended}
+                      title={q.ask}
+                      onPointerEnter={(ev) => { if (ev.pointerType === 'mouse') setHoverKey(q.key); }}
+                      onPointerLeave={(ev) => { if (ev.pointerType === 'mouse') setHoverKey(null); }}
+                      onFocus={() => setHoverKey(q.key)} onBlur={() => setHoverKey(null)}
+                      onClick={() => toggleQuestion(q)}>
+                      <span className="big-letter">{q.group}</span>
+                      {why ? <span className="why">{why}</span> : null}
+                      <span className="t-meta"><span>{n} stn</span><span className={'cost' + (cost ? '' : ' free')}>{cost ? `+${cost}′` : 'FREE'}</span></span>
+                    </button>
+                  );
+                })}
+                {finalSub === 'split' && (
+                  g.splitUsed
+                    ? <div className="empty">Split used. {(g.log.find((l) => l.t === 'split') as Extract<LogEntry, { t: 'split' }> | undefined)?.text}.</div>
+                    : plan
+                      ? <button className="tile final-tile" aria-pressed={splitSel} onClick={() => { if (!splitSel) fitCandidates(); setSplitSel(!splitSel); }}>
+                          <span className="row" style={{ gap: 8 }}><Icon name="target" size={20} /><span className="t-title">Split the map</span></span>
+                          <span className="why">The hider tells you which half ({plan.labels[0]} or {plan.labels[1]}) they are in. Free, once per game.</span>
+                        </button>
+                      : <div className="empty">Only one station left: go and look!</div>
+                )}
+              </div>
+            </>
+          )}
+
+          {tab === 'log' && (
+            <div className="logscroll">
+              {!ended && <button className="btn ghost" style={{ minHeight: 36, padding: '6px 12px', marginBottom: 8 }} onClick={doGiveUp}><Icon name="flag" size={16} />Give up</button>}
+              {remote?.onEmote && (
+                <div className="row" style={{ marginBottom: 8, gap: 6 }}>
+                  {(remote.emotes ?? []).map((t) => <button key={t} className="btn sm" onClick={() => remote.onEmote!(t)}>{t}</button>)}
+                </div>
+              )}
+              {ended && !showEnd && !remote && <button className="btn" style={{ minHeight: 36, padding: '6px 12px', marginBottom: 8 }} onClick={() => setShowEnd(true)}>Show result</button>}
+              <Log g={g} e={E} />
+            </div>
+          )}
+        </div>
+      </nav>
+
+      {spotted != null && !showEnd && !finalIntro && (
+        <div className="overlay" role="dialog" aria-modal="true" aria-labelledby="spot-title" onClick={() => setSpotted(null)}>
+          <div className="modal" onClick={(ev) => ev.stopPropagation()}>
+            <div className="art final">
+              <div className="card-art"><Icon name="eye" size={36} /></div>
+              <div className="kind">Final approach · from the window</div>
+              <h3 id="spot-title">Someone familiar on the platform</h3>
+            </div>
+            <div className="body">
+              <p>As your train stopped at <b>{S[spotted].en}</b> ({S[spotted].ja}), you caught a glimpse of someone familiar on the platform.</p>
+              <p>You could not get off in time. That station is still possible: ride back and check it.</p>
+              <div className="row">
+                <button className="btn primary" autoFocus onClick={() => { const id = spotted; setSpotted(null); clearFocusCards(); setDest(id); setFocus({ lat: S[id].lat, lon: S[id].lon, zoom: 12 }); }}>Plan a ride there</button>
+                <button className="btn ghost" onClick={() => setSpotted(null)}>Close</button>
+              </div>
+            </div>
+          </div>
+        </div>
+      )}
+      {finalIntro && !showEnd && <FinalIntro left={g.candidates.length} onClose={() => { setFinalIntro(false); setAnswer(null); fitCandidates(); }} />}
+      {explain.length > 0 && !showEnd && !finalIntro && <ExplainModal x={explain[0]} onClose={closeExplain} />}
+      {showEnd && ended && (
+        <EndCard g={g} e={E} bonus={bonus} onClose={() => setShowEnd(false)} onExit={onExit} onNewPractice={onNewPractice} />
+      )}
+    </div>
+  );
+}
+
+function FinalIntro({ left, onClose }: { left: number; onClose: () => void }) {
+  return (
+    <div className="overlay" role="dialog" aria-modal="true" aria-labelledby="final-title" onClick={onClose}>
+      <div className="modal" onClick={(ev) => ev.stopPropagation()}>
+        <div className="art final">
+          <div className="card-art"><Icon name="target" size={44} /></div>
+          <div className="kind">End game mode activated</div>
+          <h3 id="final-title">Final Approach</h3>
+          <p className="small muted" style={{ margin: '6px 0 0' }}>Only {left} station{left === 1 ? '' : 's'} still possible (≤ {ENDGAME_AT}). New tools are in the <b>Final</b> tab.</p>
+        </div>
+        <div className="body">
+          <div className="final-list">
+            <div><span className="ic"><Icon name="eye" size={20} /></span><span><b>Watch from the window</b>Every ride now rules out each possible station your train stops at on the way, not just where you get off.</span></div>
+            <div><span className="ic"><Icon name="kanji" size={20} /></span><span><b>First letter</b>Ask whether the station’s English name starts with a given letter. 10 min each.</span></div>
+            <div><span className="ic"><Icon name="cards" size={20} /></span><span><b>Powers locked</b>Your power cards can no longer be used or earned. From here it is the window, first letters and the Split.</span></div>
+            <div><span className="ic"><Icon name="target" size={20} /></span><span><b>Split · 1 use</b>Once per game, for free, the hider tells you which half of the remaining stations they are in.</span></div>
+          </div>
+          <button className="btn amber block" autoFocus onClick={onClose}>Start the final approach</button>
+        </div>
+      </div>
+    </div>
+  );
+}
+
+function ExplainModal({ x, onClose }: { x: Explain; onClose: () => void }) {
+  const hider = x.kind === 'hider';
+  const info = hider ? CARD_INFO[x.card as CardKind] : SEEKER_INFO[x.card as SeekerKind];
+  const icon = hider ? HIDER_ICON[x.card as CardKind] : SEEKER_INFO[x.card as SeekerKind].icon;
+  const title = hider ? (x.blocked ? 'Curse blocked' : x.card === 'veto' ? 'The hider used a Veto' : 'The hider played a curse') : 'New power unlocked';
+  return (
+    <div className="overlay" role="dialog" aria-modal="true" aria-labelledby="explain-title" onClick={onClose}>
+      <div className="modal" onClick={(ev) => ev.stopPropagation()}>
+        <div className={'art' + (hider ? '' : ' power')}>
+          <div className="card-art"><Icon name={icon} size={44} /></div>
+          <div className="kind">{title}</div>
+          <h3 id="explain-title">{info.name}</h3>
+        </div>
+        <div className="body">
+          <p><b>What it does:</b> {info.text}</p>
+          {hider && x.blocked && <p>Your <b>Shield</b> stopped it, so it has no effect this time.</p>}
+          {hider && !x.blocked && x.card !== 'veto' && <p>After every answer the hider draws cards. Curses slow you down; you can clear them with the <b>Clear Signal</b> power or block the next one with a <b>Shield</b>.</p>}
+          {hider && x.card === 'veto' && <p>The hider vetoes questions that would give too much away. Try a question that splits the map less sharply, or come back to it later.</p>}
+          {!hider && <p>You earned it with a question that ruled out a big share of the stations still possible (powers can be earned below {POWER_UNLOCK} stations). Find it in the <b>Powers</b> tab and use it whenever you like.</p>}
+          <p className="small">This explanation only appears the first time.</p>
+          <button className="btn primary block" autoFocus onClick={onClose}>Got it</button>
+        </div>
+      </div>
+    </div>
+  );
+}
+
+export function Log({ g, e }: { g: GameState; e: Engine }) {
+  const S = e.data.stations;
+  const items = [...g.log].reverse();
+  return (
+    <ul className="log">
+      {items.map((l, i) => {
+        switch (l.t) {
+          case 'start': return <li key={i}><span className="tm">0:00</span><span>Start at <b>{S[l.at].en}</b>. Somewhere in Japan, someone is hiding at a station.</span></li>;
+          case 'ask': return <li key={i}><span className="tm">{fmtTime(l.time)}</span><span>“{l.text}” <b>{l.answer}</b> · {l.left.toLocaleString('en')} left <span className="muted">({l.cost ? `+${l.cost} min` : 'free'})</span></span></li>;
+          case 'veto': return <li key={i} className="bad"><span className="tm">{fmtTime(l.time)}</span><span>Veto on “{l.text}” <span className="muted">(+{l.cost} min)</span></span></li>;
+          case 'ride': return <li key={i} className="ride"><span className="tm">{fmtTime(l.time)}</span><span>Rode {S[l.from].en} → <b>{S[l.to].en}</b> · {fmtTime(l.minutes)}{l.extra ? ` +${l.extra} min curse` : ''}{l.saved ? ` −${l.saved} min express` : ''}{l.swept ? ` · ${l.swept} ruled out from the window` : ''}{l.spotted != null ? ` · spotted someone at ${S[l.spotted].en}` : ''}</span></li>;
+          case 'curse': return <li key={i} className="bad"><span className="tm">{fmtTime(l.time)}</span><span>Hider plays <b>{CARD_INFO[l.card].name}</b>: {CARD_INFO[l.card].text}{l.detail ? ` (${l.detail})` : ''}</span></li>;
+          case 'blocked': return <li key={i} className="good"><span className="tm">{fmtTime(l.time)}</span><span>Shield blocked <b>{CARD_INFO[l.card].name}</b>.</span></li>;
+          case 'reward': return <li key={i} className="good"><span className="tm">{fmtTime(l.time)}</span><span>Earned {l.cards.length ? <b>{l.cards.map((c) => SEEKER_INFO[c].name).join(', ')}</b> : 'nothing'}{l.lost ? ` (${l.lost} lost: hand full)` : ''}</span></li>;
+          case 'power': return <li key={i} className="good"><span className="tm">{fmtTime(l.time)}</span><span>Used <b>{SEEKER_INFO[l.card].name}</b>{l.detail ? `: ${l.detail}` : ''}{l.removed ? ` · ${l.removed.toLocaleString('en')} ruled out` : ''}</span></li>;
+          case 'endgame': return <li key={i} className="final"><span className="tm">{fmtTime(l.time)}</span><span><b>Final approach</b>: {l.left} stations left. Window, first-letter and Split tools unlocked.</span></li>;
+          case 'split': return <li key={i} className="final"><span className="tm">{fmtTime(l.time)}</span><span><b>Split</b>: {l.text} · {l.removed} ruled out</span></li>;
+          case 'photo': return l.photo
+            ? <li key={i}><span className="tm">{fmtTime(l.time)}</span><span>Photo: <b>{PHOTO_INFO[l.kind].name}</b>{l.photo.km != null ? ` · ${l.photo.km} km from the hider` : ''} <span className="muted">(+{l.cost} min)</span><PhotoView p={l.photo} reveal={g.status !== 'playing'} small /></span></li>
+            : <li key={i}><span className="tm">{fmtTime(l.time)}</span><span className="muted">No photo found ({PHOTO_INFO[l.kind].name}), no time charged.</span></li>;
+          case 'draw': return null;
+          case 'found': return <li key={i} className="ride"><span className="tm">{fmtTime(l.time)}</span><span><b>Found!</b> The hider was at {S[l.at].en}.</span></li>;
+          case 'giveup': return <li key={i} className="bad"><span className="tm">{fmtTime(l.time)}</span><span>Gave up.</span></li>;
+        }
+      })}
+    </ul>
+  );
+}
+
+function EndCard({ g, e, bonus, onClose, onExit, onNewPractice }: { g: GameState; e: Engine; bonus: number; onClose: () => void; onExit: () => void; onNewPractice?: () => void }) {
+  const S = e.data.stations;
+  const hide = S[g.hide];
+  const asks = g.log.filter((l) => l.t === 'ask' || l.t === 'veto').length;
+  const rides = g.log.filter((l) => l.t === 'ride').length;
+  const found = g.status === 'found';
+  const dateKey = g.seedKey.replace('daily:', '');
+  const title = g.mode === 'daily' ? `Daily hunt #${dailyNumber(dateKey)}` : `Practice · ${g.difficulty}`;
+  const share = `🚄 Kakurenbo Express · ${title}\n${found ? `Found ${hide.en} (${hide.ja}) in ${fmtTime(finalTime(g))}` : 'Gave up'}\n❓ ${asks} questions · 🚃 ${rides} rides`;
+  const [copied, setCopied] = useState(false);
+  return (
+    <div className="overlay" role="dialog" aria-modal="true" aria-labelledby="end-title">
+      <div className="modal">
+        <div className="end-top">
+          <div className="kind" style={{ fontSize: 11, letterSpacing: '0.16em', textTransform: 'uppercase', color: 'var(--muted)' }}>{title}</div>
+          <h3 id="end-title" className="display" style={{ fontWeight: 400, fontSize: 24, margin: '8px 0 0' }}>{found ? 'Found them!' : 'The hider got away'}</h3>
+          {found && <div className="big">{fmtTime(finalTime(g))}</div>}
+          <div className="small muted">
+            {found ? `${fmtTime(g.time)} game time${bonus ? ` + ${bonus} min time bonus in the hider's hand` : ''}` : `${fmtTime(g.time)} played`}
+          </div>
+        </div>
+        <div className="body">
+          <div className="sign-lg">
+            <div className="top"><div className="ja">{hide.ja}</div><div className="en">{hide.en}</div></div>
+            <div className="bar" />
+            <div className="foot">Hiding spot · {e.data.meta.prefs[hide.pref]?.en}</div>
+          </div>
+          <div className="stats">
+            <div><b>{asks}</b><span>questions</span></div>
+            <div><b>{rides}</b><span>rides</span></div>
+            <div><b>{fmtKm(stDist(S[g.start], hide))}</b><span>from start</span></div>
+          </div>
+          {g.mode === 'daily' && <p className="small">Streak: {streak(dateKey)} day(s). The next daily hunt starts at midnight Japan time. Only your first attempt counts.</p>}
+          <div className="row" style={{ marginBottom: 10 }}>
+            <button className="btn primary" onClick={() => { navigator.clipboard?.writeText(share).then(() => setCopied(true)).catch(() => {}); }}>
+              <Icon name={copied ? 'check' : 'share'} size={18} />{copied ? 'Copied!' : 'Share result'}
+            </button>
+            {onNewPractice && <button className="btn" onClick={onNewPractice}>New practice hunt</button>}
+          </div>
+          <div className="row">
+            <button className="btn ghost" onClick={onClose}><Icon name="map" size={18} />Look at the map</button>
+            <button className="btn ghost" onClick={onExit}><Icon name="home" size={18} />Home</button>
+          </div>
+        </div>
+      </div>
+    </div>
+  );
+}
+
+/** load the picture as a blob so its address (which contains the file name) is never shown */
+function useBlobUrl(url: string): string | null {
+  const [src, setSrc] = useState<string | null>(null);
+  useEffect(() => {
+    let alive = true;
+    let obj: string | null = null;
+    setSrc(null);
+    fetch(url, { referrerPolicy: 'no-referrer' })
+      .then((r) => (r.ok ? r.blob() : Promise.reject(new Error(String(r.status)))))
+      .then((b) => { obj = URL.createObjectURL(b); if (alive) setSrc(obj); })
+      .catch(() => { if (alive) setSrc(url); });
+    return () => { alive = false; if (obj) URL.revokeObjectURL(obj); };
+  }, [url]);
+  return src;
+}
+
+function PhotoView({ p, reveal, small }: { p: Photo; reveal: boolean; small?: boolean }) {
+  const [big, setBig] = useState(false);
+  const src = useBlobUrl(p.url);
+  // the author, licence and page are only shown once the round is over: they often name the place
+  const caption = reveal
+    ? <a href={p.page} target="_blank" rel="noreferrer">{p.credit}</a>
+    : 'Photo: Wikimedia Commons · credit shown after the game';
+  return (
+    <>
+      <figure className={'photo' + (small ? ' sm' : '')}>
+        <button className="photo-img" onClick={() => src && setBig(true)} aria-label="Enlarge photo" onContextMenu={(ev) => !reveal && ev.preventDefault()}>
+          {src ? <img src={src} alt="Photo sent by the hider" draggable={false} /> : <span className="photo-wait">Developing photo…</span>}
+        </button>
+        <figcaption>{caption}</figcaption>
+      </figure>
+      {big && src && (
+        <div className="overlay photo-big" role="dialog" aria-modal="true" aria-label="Photo" onClick={() => setBig(false)} onContextMenu={(ev) => !reveal && ev.preventDefault()}>
+          <img src={src} alt="Photo sent by the hider" draggable={false} />
+          <div className="small">{reveal ? p.credit : 'Tap to close'}</div>
+        </div>
+      )}
+    </>
+  );
+}

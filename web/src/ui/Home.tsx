@@ -1,0 +1,311 @@
+// Home: the daily hunt as a train ticket from Tokyo to a secret destination.
+import { useEffect, useRef, useState, type ReactNode } from 'react';
+import { fmtTime } from '../engine/data';
+import { archiveDates, dailyNumber, type Difficulty, type Engine, type GameState } from '../engine/game';
+import { dailyResults, loadGame, streak } from '../storage';
+import Icon from './Icon';
+import '../home.css';
+
+interface HomeProps {
+  engine: Engine;
+  today: string;
+  practiceSaved: GameState | null;
+  onDaily: (dateKey: string) => void;
+  onPractice: (d: Difficulty) => void;
+  onResumePractice: () => void;
+  onVersus: () => void;
+}
+
+// ------------------------------------------------------------------ shared content
+const HOW: [string, string, string][] = [
+  ['ask', 'Ask', 'Radar (each distance once), thermometer (3 uses), “same as mine?”, “closer than me?”, transit and kanji questions. Hover or tap a question to see what it targets before you spend time on it.'],
+  ['ride', 'Ride', 'Tap any station and ride there. Times come from a model of the network: Shinkansen, JR, private railways, subways and trams, with waits and changes.'],
+  ['camera', 'Take a picture', 'Ask the hider for a photo: the view from their station, somewhere within 20 km, or the closest statue, mountain, shrine, castle or bridge and how far it is.'],
+  ['cards', 'Earn powers', 'Below 800 stations left you get a free power, and every question that rules out 25% or more of the rest earns another.'],
+  ['curse', 'The hider fights back', 'After every answer the hider draws cards: curses like Cancelled train and Amnesia, vetoes, and time bonuses added to your final time.'],
+  ['target', 'Final Approach', 'At 30 stations left, rides rule out every station you pass, first-letter questions unlock and you get one free Split. Powers are locked from then on.'],
+  ['flag', 'Find them', 'Arrive at the hiding station to win. Your score is the game time used: lower is better.'],
+];
+
+function fmtDate(d: string, long = false) {
+  return new Date(d + 'T00:00:00Z').toLocaleDateString('en-GB', { weekday: long ? 'long' : 'short', day: 'numeric', month: 'short', timeZone: 'UTC' });
+}
+
+type DayStatus = { kind: 'done' | 'play' | 'new'; text: string; short: string };
+
+function useHome(p: HomeProps) {
+  const results = dailyResults();
+  const days = archiveDates(p.today);
+  const status = (d: string): DayStatus => {
+    const r = results[d];
+    if (r) return { kind: 'done', text: r.found ? `Found in ${fmtTime(r.final)}` : 'Hider got away', short: r.found ? fmtTime(r.final) : 'Got away' };
+    const s = loadGame(`daily:${d}`);
+    if (s && s.status === 'playing') return { kind: 'play', text: `In progress · ${fmtTime(s.time)}`, short: fmtTime(s.time) };
+    return { kind: 'new', text: 'Not played', short: 'Not played' };
+  };
+  return {
+    n: String(p.engine.data.playable.length),
+    no: dailyNumber(p.today),
+    st: streak(p.today),
+    days,
+    past: days.filter((d) => d !== p.today),
+    status,
+    todayStatus: status(p.today),
+  };
+}
+
+function HowTo() {
+  return (
+    <details className="hx-how">
+      <summary>How to play <span className="chev"><Icon name="chevron" size={18} /></span></summary>
+      <dl>
+        {HOW.map(([ic, t, d]) => (
+          <div key={t}><dt><Icon name={ic} size={18} />{t}</dt><dd>{d}</dd></div>
+        ))}
+      </dl>
+    </details>
+  );
+}
+
+function Footer() {
+  return (
+    <footer className="footer hx-foot">
+      <p>Inspired by the Hide and Seek JetLag the Game format. Travel times are modelled for game enjoyment on best-available Japan trains, not timetabled to avoid outside peak times.</p>
+      <p className="src">
+        Sources: Rail lines, stations, passenger counts, municipal boundaries and airports: 国土数値情報 (MLIT National Land Numerical Information), CC BY 4.0, processed.
+        Elevation: 国土地理院 (GSI) elevation tiles. Base map: OpenFreeMap © OpenMapTiles, data © OpenStreetMap contributors. Photos: Wikimedia Commons contributors.
+        Station names romanised automatically and may contain mistakes. 1v1 rooms are relayed through public MQTT brokers (EMQX, HiveMQ, Eclipse Mosquitto, shiftr.io).
+      </p>
+    </footer>
+  );
+}
+
+const SOURCES: [string, string, string][] = [
+  ['国土数値情報 (MLIT National Land Numerical Information)', 'Rail lines, stations, passenger counts, municipal boundaries and airports. CC BY 4.0, processed.', 'https://nlftp.mlit.go.jp/ksj/'],
+  ['国土地理院 (GSI) elevation tiles', 'Station elevations for the altitude questions.', 'https://maps.gsi.go.jp/development/ichiran.html'],
+  ['OpenFreeMap', 'The base map style and tiles.', 'https://openfreemap.org/'],
+  ['OpenMapTiles', 'The vector tile schema behind the base map.', 'https://openmaptiles.org/'],
+  ['OpenStreetMap contributors', 'Map data under the base map.', 'https://www.openstreetmap.org/copyright'],
+  ['Wikimedia Commons', 'Photos for the “Take a picture” questions. Each photo is credited after the game.', 'https://commons.wikimedia.org/'],
+  ['Wikidata', 'Finding the closest statue, mountain, shrine, castle or bridge.', 'https://www.wikidata.org/'],
+  ['Cutlet', 'Automatic romanisation of station names.', 'https://github.com/polm/cutlet'],
+  ['MapLibre GL JS', 'Map rendering in the browser.', 'https://maplibre.org/'],
+  ['EMQX public broker', 'Relays 1v1 rooms.', 'https://www.emqx.com/en/mqtt/public-mqtt5-broker'],
+  ['HiveMQ public broker', 'Relays 1v1 rooms.', 'https://www.hivemq.com/mqtt/public-mqtt-broker/'],
+  ['Eclipse Mosquitto test server', 'Relays 1v1 rooms.', 'https://test.mosquitto.org/'],
+  ['shiftr.io', 'Relays 1v1 rooms.', 'https://www.shiftr.io/'],
+];
+
+function Ext({ href, children }: { href: string; children: ReactNode }) {
+  return <a href={href} target="_blank" rel="noopener noreferrer">{children}</a>;
+}
+
+function Info({ open, onClose, n }: { open: boolean; onClose: () => void; n: string }) {
+  const ref = useRef<HTMLDialogElement>(null);
+  useEffect(() => {
+    const d = ref.current;
+    if (!d) return;
+    if (open && !d.open) d.showModal?.();
+    if (!open && d.open) d.close();
+  }, [open]);
+  return (
+    <dialog ref={ref} className="hx-info" aria-labelledby="hx-info-title" onClose={onClose}
+      onClick={(e) => { if (e.target === e.currentTarget) onClose(); }}>
+      <div className="in">
+        <header>
+          <h2 id="hx-info-title">About Hide and Seek Japan</h2>
+          <button className="btn sm ghost icon-only" onClick={onClose} aria-label="Close"><Icon name="close" size={18} /></button>
+        </header>
+        <section>
+          <p className="lead">A hide-and-seek game across the Japanese rail network. Someone hides at one of {n} stations; you start at Tokyo, ask questions, take pictures and ride trains to narrow it down, and win by reaching their station in as little game time as you can.</p>
+          <p>Made by Dean from Australia, after more than a decade of travelling around Japan by train. The game is inspired by the Hide and Seek format of <Ext href="https://www.youtube.com/@jetlagthegame">Jet Lag: The Game</Ext>, adapted for one player against the clock, or two friends online.</p>
+          <p>Built with <Ext href="https://claude.com/claude-code">Claude Code</Ext> and general design frameworks.</p>
+          <div className="social">
+            <a className="btn sm ghost" href="https://www.instagram.com/deancookcreative/" target="_blank" rel="noopener noreferrer"><Icon name="instagram" size={16} />Instagram · deancookcreative</a>
+            <a className="btn sm ghost" href="https://x.com/Deanishes" target="_blank" rel="noopener noreferrer"><Icon name="external" size={16} />Twitter · @Deanishes</a>
+          </div>
+        </section>
+        <section>
+          <h3>Sources</h3>
+          <ul className="sources">
+            {SOURCES.map(([t, d, u]) => (
+              <li key={u}><a href={u} target="_blank" rel="noopener noreferrer"><span className="t">{t}</span><Icon name="external" size={14} /></a><span className="d">{d}</span></li>
+            ))}
+          </ul>
+          <p className="small muted">Station names are romanised automatically and may contain mistakes. Travel times are modelled for game enjoyment, not taken from timetables.</p>
+        </section>
+      </div>
+    </dialog>
+  );
+}
+
+function Top({ st, onInfo }: { st: number; onInfo: () => void }) {
+  return (
+    <header className="hx-top">
+      <div className="brand">Hide and Seek Japan</div>
+      <div className="row">
+        {st > 0 && <span className="hx-streak">{st}-day streak</span>}
+        <button className="btn sm ghost" onClick={onInfo} aria-haspopup="dialog"><Icon name="info" size={16} />Info</button>
+      </div>
+    </header>
+  );
+}
+
+
+const ARCHIVE_SHOWN = 5;
+
+/** what the secret destination might look like: cycles while you decide */
+const MOTIFS = ['torii', 'fuji', 'sakura', 'shrine', 'castle', 'pagoda', 'onsen', 'shinkansen', 'lantern', 'bridge'];
+
+const reducedMotion = () => typeof matchMedia === 'function' && matchMedia('(prefers-reduced-motion: reduce)').matches;
+
+function Mystery() {
+  const [i, setI] = useState(0);
+  useEffect(() => {
+    const t = setInterval(() => setI((x) => (x + 1) % MOTIFS.length), reducedMotion() ? 3200 : 1600);
+    return () => clearInterval(t);
+  }, []);
+  return (
+    <span className="unknown" role="img" aria-label="Unknown destination">
+      {MOTIFS.map((m, k) => <Icon key={m} name={m} size={40} className={k === i ? 'on' : k === (i + MOTIFS.length - 1) % MOTIFS.length ? 'off' : ''} />)}
+    </span>
+  );
+}
+
+/** the ticket leans towards the pointer wherever it is on the page */
+function useTilt<T extends HTMLElement>() {
+  const ref = useRef<T>(null);
+  useEffect(() => {
+    const el = ref.current;
+    if (!el || reducedMotion() || typeof matchMedia !== 'function' || !matchMedia('(hover: hover) and (pointer: fine)').matches) return;
+    const cur = { x: 0, y: 0 };
+    const tgt = { x: 0, y: 0 };
+    let raf = 0;
+    const draw = () => {
+      cur.x += (tgt.x - cur.x) * 0.08;
+      cur.y += (tgt.y - cur.y) * 0.08;
+      el.style.setProperty('--tx', cur.x.toFixed(4));
+      el.style.setProperty('--ty', cur.y.toFixed(4));
+      raf = Math.abs(tgt.x - cur.x) + Math.abs(tgt.y - cur.y) > 0.0005 ? requestAnimationFrame(draw) : 0;
+    };
+    const kick = () => { if (!raf) raf = requestAnimationFrame(draw); };
+    const move = (e: PointerEvent) => {
+      const r = el.getBoundingClientRect();
+      // -1..1 across the whole viewport, measured from the ticket's centre
+      tgt.x = Math.max(-1, Math.min(1, (e.clientX - (r.left + r.width / 2)) / (innerWidth / 2)));
+      tgt.y = Math.max(-1, Math.min(1, (e.clientY - (r.top + r.height / 2)) / (innerHeight / 2)));
+      kick();
+    };
+    const leave = () => { tgt.x = 0; tgt.y = 0; kick(); };
+    el.classList.add('tilt');
+    addEventListener('pointermove', move, { passive: true });
+    document.documentElement.addEventListener('pointerleave', leave);
+    return () => {
+      cancelAnimationFrame(raf);
+      removeEventListener('pointermove', move);
+      document.documentElement.removeEventListener('pointerleave', leave);
+      el.classList.remove('tilt');
+    };
+  }, []);
+  return ref;
+}
+
+export default function Home(p: HomeProps) {
+  const h = useHome(p);
+  const [all, setAll] = useState(false);
+  const [info, setInfo] = useState(false);
+  const tilt = useTilt<HTMLElement>();
+  const ts = h.todayStatus;
+  const past = all ? h.past : h.past.slice(0, ARCHIVE_SHOWN);
+  return (
+    <div className="home hx hx-c">
+      <div className="wrap">
+        <Top st={h.st} onInfo={() => setInfo(true)} />
+        <Info open={info} onClose={() => setInfo(false)} n={h.n} />
+        <section className="hx-c-hero" aria-labelledby="hx-c-title">
+          <div className="hx-c-copy">
+            <h1 id="hx-c-title">Your ticket is from Tokyo. The destination is a secret.</h1>
+            <p>Someone is hiding at one of {h.n} stations in Japan. Ask questions, ride the network and find them in as little game time as you can.</p>
+          </div>
+          <article ref={tilt} className="ticket main" aria-label={`Daily hunt ${h.no}: Tokyo to an unknown station`}>
+            <div className="t-body">
+              <div className="t-head"><span>Daily hunt #{h.no}</span><span className="jp">乗車券</span></div>
+              <div className="t-route">
+                <div className="stop">
+                  <span className="lbl">From</span>
+                  <span className="ja jp">東京</span>
+                  <span className="en">Tokyo</span>
+                </div>
+                <div className="line" aria-hidden="true"><Icon name="ride" size={22} /></div>
+                <div className="stop to">
+                  <span className="lbl">To</span>
+                  <Mystery />
+                  <span className="en">Unknown</span>
+                </div>
+              </div>
+              <dl className="t-meta">
+                <div><dt>Date</dt><dd>{fmtDate(p.today)}</dd></div>
+                <div><dt>Departs</dt><dd>00:00</dd></div>
+                <div><dt>Valid</dt><dd>1 attempt</dd></div>
+              </dl>
+            </div>
+            <div className="t-stub">
+              {ts.kind === 'done'
+                ? <><span className="punch" aria-hidden="true" /><span className="t-used">{ts.short}</span><button className="btn" onClick={() => p.onDaily(p.today)}>See map</button></>
+                : <><span className="t-stub-no">#{h.no}</span><button className="btn primary" onClick={() => p.onDaily(p.today)}>{ts.kind === 'play' ? `Resume · ${ts.short}` : 'Start the hunt'}</button></>}
+            </div>
+          </article>
+        </section>
+
+        <section className="hx-c-more" aria-label="Other ways to play">
+          <article className="ticket dark">
+            <div className="t-body">
+              <h2 className="t-title">1v1 online</h2>
+              <p>Hide from a friend within 3 h 30 of Tokyo, then swap. The reach grows by 30 min every round.</p>
+            </div>
+            <div className="t-stub"><button className="btn primary" onClick={p.onVersus}>Open a room</button></div>
+          </article>
+          <article className="ticket">
+            <div className="t-body">
+              <h2 className="t-title">Practice</h2>
+              <p>A random start and hiding spot. Easy hides at big stations; Hard can be any of the {h.n}.</p>
+            </div>
+            <div className="t-stub col">
+              {p.practiceSaved?.status === 'playing' && <button className="btn sm primary" onClick={p.onResumePractice}>Resume · {fmtTime(p.practiceSaved.time)}</button>}
+              <button className="btn sm" onClick={() => p.onPractice('easy')}>Easy</button>
+              <button className="btn sm" onClick={() => p.onPractice('medium')}>Medium</button>
+              <button className="btn sm" onClick={() => p.onPractice('hard')}>Hard</button>
+            </div>
+          </article>
+        </section>
+
+        <section className="hx-c-arch" aria-labelledby="hx-c-arch">
+          <div className="arch-head">
+            <h2 id="hx-c-arch">Previous Days Archive</h2>
+            <span className="muted small">{h.past.length} earlier hunts, all from Tokyo Station</span>
+          </div>
+          <div className="stubs">
+            {past.map((d) => {
+              const s = h.status(d);
+              return (
+                <button key={d} className={'stub ' + s.kind} onClick={() => p.onDaily(d)}>
+                  <span className="n">#{dailyNumber(d)}</span>
+                  <span className="d">{fmtDate(d)}</span>
+                  <span className="s">{s.kind === 'done' && <span className="punch" aria-hidden="true" />}{s.text}</span>
+                </button>
+              );
+            })}
+          </div>
+          {h.past.length > ARCHIVE_SHOWN && (
+            <button className="btn ghost sm more" aria-expanded={all} onClick={() => setAll(!all)}>
+              {all ? 'Show fewer' : `Show ${h.past.length - ARCHIVE_SHOWN} more`}
+              <Icon name="chevron" size={16} className={all ? 'flip' : ''} />
+            </button>
+          )}
+        </section>
+        <HowTo />
+        <Footer />
+      </div>
+    </div>
+  );
+}

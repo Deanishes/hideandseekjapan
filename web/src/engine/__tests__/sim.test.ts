@@ -1,0 +1,324 @@
+import { describe, it, expect } from 'vitest';
+import { readFileSync } from 'node:fs';
+import { join } from 'node:path';
+import { majorAirportsOnly, type GameData, type Station } from '../data';
+import { buildNetwork, shortestTree, journeyTo } from '../routing';
+import { newGame, ask, ride, askContext, availability, finalTime, playPower, playSplit, letterQuestions, windowSweep, migrate, POWER_UNLOCK, ENDGAME_AT, type Engine, type GameState } from '../game';
+import { buildQuestions } from '../questions';
+import { applyAct, finishRound, joinMatch, maskGame, newMatch, nextRound, startRound, totals, radiusFor, type Act } from '../versus';
+import { hiderPlay, tokyoStation, reachableWithin, askPhoto, photoUsed } from '../game';
+
+function load(): GameData {
+  const dir = join(__dirname, '../../../public/data');
+  const stations = JSON.parse(readFileSync(join(dir, 'stations.json'), 'utf8')) as Station[];
+  const lj = JSON.parse(readFileSync(join(dir, 'lines.json'), 'utf8'));
+  const meta = JSON.parse(readFileSync(join(dir, 'meta.json'), 'utf8'));
+  const byId: Station[] = [];
+  for (const s of stations) byId[s.id] = s;
+  majorAirportsOnly(meta, byId);
+  return { stations: byId, lines: lj.lines, walks: lj.walks, meta, playable: byId.filter((s) => s && s.play).map((s) => s.id) };
+}
+
+const data = load();
+const net = buildNetwork(data);
+const E: Engine = { data, net };
+const S = data.stations;
+
+/** greedy bot: ask the question that best splits candidates per minute; ride toward the candidate cluster */
+function playBot(g: GameState, maxTurns = 120): GameState {
+  for (let turn = 0; turn < maxTurns && g.status === 'playing'; turn++) {
+    const tree = shortestTree(net, g.here);
+    const ctx = askContext(E, g, tree);
+    if (g.candidates.length <= 3) {
+      const best = [...g.candidates].sort((a, b) => tree.time[a] - tree.time[b])[0];
+      g = ride(E, g, journeyTo(net, tree, best)!);
+      continue;
+    }
+    if (g.endgame && !g.splitUsed) { g = playSplit(E, g).state; continue; }
+    const qs = [...buildQuestions(ctx), ...(g.endgame ? letterQuestions(E, g) : [])].filter((q) => !availability(E, g, q, ctx));
+    let bestQ = null, bestScore = 0;
+    for (const q of qs) {
+      let y = 0;
+      for (const id of g.candidates) if (q.answer(S[id]) === 'y') y++;
+      const p = y / g.candidates.length;
+      const info = p <= 0 || p >= 1 ? 0 : -(p * Math.log2(p) + (1 - p) * Math.log2(1 - p));
+      const score = info / q.cost;
+      if (score > bestScore) { bestScore = score; bestQ = q; }
+    }
+    // play any power card straight away (exercises every power)
+    if (g.seekerHand.length) { g = playPower(E, g, 0).state; continue; }
+    if (bestQ && bestScore * 20 > 0.25) { g = ask(E, g, bestQ).state; continue; }
+    // ride to the reachable candidate-dense station: the candidate closest to the candidates' median point
+    const lat = g.candidates.map((id) => S[id].lat).sort((a, b) => a - b)[g.candidates.length >> 1];
+    const lon = g.candidates.map((id) => S[id].lon).sort((a, b) => a - b)[g.candidates.length >> 1];
+    let tgt = g.candidates[0], bd = 1e9;
+    for (const id of g.candidates) { const d = Math.hypot(S[id].lat - lat, S[id].lon - lon); if (d < bd) { bd = d; tgt = id; } }
+    if (tgt === g.here) tgt = g.candidates.find((c) => c !== g.here)!;
+    g = ride(E, g, journeyTo(net, tree, tgt)!);
+  }
+  return g;
+}
+
+describe('engine', () => {
+  it('start station is not a candidate; v1 saves migrate', () => {
+    const g = newGame(data, 'practice', 'easy', 'mig');
+    expect(g.candidates.includes(g.start)).toBe(false);
+    const old = { ...g, v: 1 } as unknown as GameState;
+    delete (old as Partial<GameState>).seekerHand;
+    delete (old as Partial<GameState>).effects;
+    const m = migrate(old);
+    expect(m.seekerHand).toEqual([]);
+    expect(m.effects.express).toBe(false);
+  });
+
+  it('powers: compass keeps the hider, free question costs nothing, express removes waiting', () => {
+    let g = newGame(data, 'practice', 'medium', 'pow');
+    g.seekerHand = ['compass', 'freeAsk', 'express', 'scout', 'shield'];
+    const r1 = playPower(E, g, 0); g = r1.state;
+    expect(g.candidates.includes(g.hide)).toBe(true);
+    expect(r1.message).toMatch(/compass points/);
+    g = playPower(E, g, 0).state; // free ask
+    const tree = shortestTree(net, g.here);
+    const q = buildQuestions(askContext(E, g, tree)).find((x) => x.key.startsWith('radar:100'))!;
+    const t0 = g.time; g = ask(E, g, q).state;
+    expect(g.time).toBe(t0);
+    g = playPower(E, g, 0).state; // express
+    const far = g.candidates.find((c) => c !== g.here)!;
+    const j = journeyTo(net, shortestTree(net, g.here), far)!;
+    const t1 = g.time; const g2 = ride(E, g, j);
+    if (g.curse !== 'cancelled') expect(g2.time - t1).toBeLessThanOrEqual(Math.round(j.minutes));
+    g = playPower(E, g, 0).state; // scout
+    expect(g.candidates.includes(g.hide)).toBe(true);
+  });
+
+  it('routes Tokyo -> Shin-Osaka in a plausible time', () => {
+    const tokyo = data.playable.find((id) => S[id].ja === '東京')!;
+    const osaka = data.playable.find((id) => S[id].ja === '新大阪')!;
+    const t = shortestTree(net, tokyo);
+    const j = journeyTo(net, t, osaka)!;
+    expect(j.minutes).toBeGreaterThan(130);
+    expect(j.minutes).toBeLessThan(180);
+    expect(j.legs.some((l) => data.lines[l.line]?.mode === 'shinkansen')).toBe(true);
+  });
+
+  it('reaches every playable station from Tokyo', () => {
+    const tokyo = data.playable.find((id) => S[id].ja === '東京')!;
+    const t = shortestTree(net, tokyo);
+    const unreached = data.playable.filter((id) => !isFinite(t.time[id]));
+    expect(unreached.length).toBe(0);
+  });
+
+  it('daily games are deterministic', () => {
+    const a = newGame(data, 'daily', 'medium', 'daily:2026-12-03');
+    const b = newGame(data, 'daily', 'medium', 'daily:2026-12-03');
+    expect(a.hide).toBe(b.hide);
+    expect(a.start).toBe(b.start);
+  });
+
+  it('hiding spot is never ruled out', () => {
+    for (let i = 0; i < 6; i++) {
+      const g = playBot(newGame(data, 'practice', (['easy', 'medium', 'hard'] as const)[i % 3], 'sim:' + i), 40);
+      expect(g.candidates.includes(g.hide)).toBe(true);
+    }
+  });
+
+  it('bot finishes games (balance report)', () => {
+    const rows: string[] = [];
+    let found = 0;
+    for (let i = 0; i < 12; i++) {
+      const diff = (['easy', 'medium', 'hard'] as const)[i % 3];
+      const g0 = newGame(data, 'practice', diff, 'bal:' + i);
+      const g = playBot(g0);
+      if (g.status === 'found') found++;
+      const asks = g.log.filter((l) => l.t === 'ask').length;
+      const rides = g.log.filter((l) => l.t === 'ride').length;
+      rows.push(`${diff.padEnd(6)} ${S[g.start].en} -> ${S[g.hide].en} (${S[g.hide].ja}) ${g.status} t=${Math.round(finalTime(g) / 60 * 10) / 10}h asks=${asks} rides=${rides}`);
+    }
+    console.log(rows.join('\n'));
+    expect(found).toBeGreaterThanOrEqual(10);
+  }, 120000);
+
+  it('powers are only earned below the unlock threshold', () => {
+    let g = newGame(data, 'practice', 'medium', 'gate');
+    const q = buildQuestions(askContext(E, g, null)).find((x) => x.key.startsWith('radar:500'))!;
+    const r = ask(E, g, q);
+    expect(g.candidates.length).toBeGreaterThanOrEqual(POWER_UNLOCK);
+    expect(r.rewards).toEqual([]);
+    // with few stations left, a big cut earns a power
+    g = structuredClone(g);
+    const H = S[g.hide];
+    g.candidates = g.candidates.filter((c) => Math.abs(S[c].lat - H.lat) < 1.5).slice(0, 400);
+    if (!g.candidates.includes(g.hide)) g.candidates.push(g.hide);
+    const qs = buildQuestions(askContext(E, g, null)).filter((x) => !availability(E, g, x, askContext(E, g, null)));
+    let earned = 0;
+    for (const x of qs) {
+      const rr = ask(E, g, x);
+      if (!rr.vetoed && rr.removed! / g.candidates.length >= 0.4) { earned = rr.rewards.length; break; }
+    }
+    expect(earned).toBeGreaterThan(0);
+  });
+
+  it('final approach: activates at 30, window sweep keeps the hider, split halves, letters', () => {
+    let g = newGame(data, 'practice', 'easy', 'final');
+    const tree = shortestTree(net, g.here);
+    // keep 40 stations along a long ride, including the hider
+    const far = [...g.candidates].sort((a, b) => tree.time[b] - tree.time[a]).find((c) => isFinite(tree.time[c]))!;
+    const j = journeyTo(net, tree, far)!;
+    const onPath = j.path.slice(1, -1);
+    g.candidates = [...new Set([g.hide, far, ...onPath.slice(0, 20), ...g.candidates.slice(0, 40)])].filter((c) => c !== g.here).slice(0, 40);
+    if (!g.candidates.includes(g.hide)) g.candidates.push(g.hide);
+    g = migrate(g);
+    expect(g.endgame).toBe(false);
+    const q = letterQuestions(E, { ...g, candidates: g.candidates }).find((x) => x.answer(S[g.hide]) === 'n')!;
+    g.candidates = g.candidates.slice(0, ENDGAME_AT + 5).concat(g.candidates.includes(g.hide) ? [] : [g.hide]);
+    g = ask(E, g, q).state;
+    // force endgame through migrate for a deterministic check
+    g.candidates = g.candidates.slice(0, ENDGAME_AT);
+    if (!g.candidates.includes(g.hide)) g.candidates[0] = g.hide;
+    g.candidates = [...new Set([...g.candidates, ...onPath.slice(0, 5)])].slice(0, ENDGAME_AT);
+    if (!g.candidates.includes(g.hide)) g.candidates[0] = g.hide;
+    g = migrate(g);
+    expect(g.endgame).toBe(true);
+    expect(g.log.some((l) => l.t === 'endgame')).toBe(true);
+    const ws = windowSweep(g, j);
+    expect(ws.swept.has(g.hide)).toBe(false);
+    const before = g.candidates.length;
+    const g2 = ride(E, g, j);
+    if (g2.status === 'playing') {
+      expect(g2.candidates).toContain(g.hide);
+      expect(g2.candidates.length).toBe(before - ws.swept.size - (g.candidates.includes(j.to) ? 1 : 0));
+    }
+    const sp = playSplit(E, g);
+    expect(sp.state.splitUsed).toBe(true);
+    expect(sp.state.candidates).toContain(g.hide);
+    expect(sp.state.candidates.length).toBeLessThanOrEqual(Math.ceil(g.candidates.length / 2));
+    expect(playSplit(E, sp.state).state).toBe(sp.state); // only once
+    for (const lq of letterQuestions(E, g)) expect(g.candidates.some((c) => lq.answer(S[c]) === 'y')).toBe(true);
+  });
+
+  it('daily hunts all start at Tokyo Station', () => {
+    for (const d of ['2026-11-28', '2026-12-01', '2026-12-03']) expect(newGame(data, 'daily', 'medium', 'daily:' + d).start).toBe(tokyoStation(data));
+    expect(S[tokyoStation(data)].en).toBe('Tokyo');
+  });
+
+  it('1v1: two rounds, hider answers, seeker never sees the spot, reach grows', () => {
+    let m = newMatch(E, 'TEST1', { id: 'a', name: 'Ann' }, 2);
+    m = joinMatch(m, { id: 'b', name: 'Ben' })!;
+    expect(m.phase).toBe('pick');
+    for (let round = 1; round <= 2; round++) {
+      expect(m.radius).toBe(radiusFor(round));
+      const reach = reachableWithin(E, m.start, m.radius);
+      const tree0 = shortestTree(net, m.start);
+      const far = reach.filter((id) => tree0.time[id] > m.radius - 40)[0];
+      expect(startRound(E, m, m.start)).toBeNull(); // cannot hide at the start
+      const r = startRound(E, m, far)!;
+      m = r.match;
+      let priv = r.priv;
+      expect(m.game!.hide).toBe(-1);
+      expect(new Set(m.game!.candidates).size).toBe(reach.length);
+      // hider arms a veto if they have one; plays a curse if possible
+      let n = 0;
+      while (priv.status === 'playing' && n++ < 200) {
+        const vi = priv.hand.findIndex((c) => c === 'veto' || c === 'cancelled' || c === 'signal');
+        if (vi >= 0) { const hp = hiderPlay(priv, vi); if (hp.ok) priv = hp.state; }
+        const view = maskGame(priv);
+        expect(JSON.stringify(view)).not.toContain(`"hide":${priv.hide}`);
+        // bot seeker decides from the masked view only
+        const tree = shortestTree(net, view.here);
+        const ctx = askContext(E, view, tree);
+        let a: Act;
+        if (view.candidates.length <= 3 || view.qCount > 40) {
+          const best = [...view.candidates].filter((c) => c !== view.here).sort((x, y) => tree.time[x] - tree.time[y])[0];
+          a = { id: 'x' + n, from: 'b', type: 'ride', to: best };
+        } else {
+          const qs = buildQuestions(ctx).filter((q) => !availability(E, view, q, ctx));
+          let bq = qs[0], bs = -1;
+          for (const q of qs) { let y = 0; for (const id of view.candidates) if (q.answer(S[id]) === 'y') y++; const p = y / view.candidates.length; const sc = Math.min(p, 1 - p); if (sc > bs) { bs = sc; bq = q; } }
+          a = bs > 0.02 ? { id: 'x' + n, from: 'b', type: 'ask', key: bq.key } : { id: 'x' + n, from: 'b', type: 'ride', to: [...view.candidates].filter((c) => c !== view.here).sort((x, y) => tree.time[x] - tree.time[y])[0] };
+        }
+        const next = applyAct(E, priv, a);
+        expect(next).not.toBeNull();
+        priv = next!;
+        expect(priv.candidates).toContain(priv.hide);
+      }
+      expect(priv.status).toBe('found');
+      m = finishRound(m, priv);
+      if (round === 1) { expect(m.phase).toBe('roundEnd'); expect(m.hider).toBe(1); m = nextRound(m); expect(m.start).toBe(far); }
+    }
+    expect(m.phase).toBe('done');
+    const t = totals(m);
+    expect(t[0]).toBeGreaterThan(0);
+    expect(t[1]).toBeGreaterThan(0);
+    console.log('1v1 totals', t, m.results.map((r) => `${S[r.spot].en} ${r.time}+${r.bonus}`));
+  });
+
+  it('1v1: curses stay in the hider hand until played, hourly draws happen', () => {
+    let m = joinMatch(newMatch(E, 'TEST2', { id: 'a', name: 'A' }, 2), { id: 'b', name: 'B' })!;
+    const reach = reachableWithin(E, m.start, m.radius);
+    let g = startRound(E, m, reach[reach.length >> 1])!.priv;
+    const ride1 = reach.find((id) => { const t = shortestTree(net, g.here).time[id]; return t > 70 && id !== g.hide; })!;
+    g = applyAct(E, g, { id: '1', from: 'b', type: 'ride', to: ride1 })!;
+    expect(g.log.some((l) => l.t === 'shift')).toBe(true);
+    expect(g.hand.length).toBeGreaterThan(0);
+    expect(g.log.some((l) => l.t === 'curse')).toBe(false);
+  });
+  it('radar distances once, thermometer 3 times, powers unlock with a free card below 800, photos', () => {
+    let g = newGame(data, 'practice', 'medium', 'limits-1');
+    const tree0 = shortestTree(net, g.here);
+    const r50 = buildQuestions(askContext(E, g, tree0)).find((q) => q.key.startsWith('radar:50:'))!;
+    g = ask(E, g, r50).state;
+    // ride somewhere else: the 50 km radar stays used there
+    const far = data.playable.find((id) => id !== g.here && isFinite(tree0.time[id]) && tree0.time[id] > 40 && tree0.time[id] < 90)!;
+    g = ride(E, g, journeyTo(net, tree0, far)!);
+    const ctx = askContext(E, g, shortestTree(net, g.here));
+    const qs = buildQuestions(ctx);
+    expect(availability(E, g, qs.find((q) => q.key.startsWith('radar:50:'))!, ctx)).toBe('already used');
+    expect(availability(E, g, qs.find((q) => q.key.startsWith('radar:25:'))!, ctx)).toBeNull();
+    // thermometer: 3 uses
+    let n = 0;
+    for (let i = 0; i < 6 && g.status === 'playing'; i++) {
+      const c = askContext(E, g, shortestTree(net, g.here));
+      const th = buildQuestions(c).find((q) => q.cat === 'thermo');
+      if (th && !availability(E, g, th, c)) { g = ask(E, g, th).state; n++; }
+      const t = shortestTree(net, g.here);
+      const nxt = data.playable.find((id) => id !== g.here && id !== g.hide && t.time[id] > 30 && t.time[id] < 80 && Math.abs(S[id].lat - S[g.here].lat) > 0.1);
+      if (!nxt) break;
+      g = ride(E, g, journeyTo(net, t, nxt)!);
+    }
+    expect(n).toBe(3);
+    const c2 = askContext(E, g, shortestTree(net, g.here));
+    const th = buildQuestions(c2).find((q) => q.cat === 'thermo');
+    if (th) expect(availability(E, g, th, c2)).toBe('all 3 used');
+    // powers: switched on with one free card once fewer than 800 remain
+    const h = newGame(data, 'practice', 'medium', 'limits-2');
+    h.candidates = h.candidates.filter((c) => c === h.hide || S[c].pref === S[h.hide].pref).slice(0, 900);
+    if (!h.candidates.includes(h.hide)) h.candidates.push(h.hide);
+    const hc = askContext(E, h, shortestTree(net, h.here));
+    const q = buildQuestions(hc).find((x) => x.key.startsWith('mode:jr'))!;
+    const after = ask(E, h, q).state;
+    if (after.candidates.length < POWER_UNLOCK) {
+      expect(after.powersOn).toBe(true);
+      expect(after.log.some((l) => l.t === 'reward' && l.unlock)).toBe(true);
+      expect(after.seekerHand.length).toBeGreaterThan(0);
+    }
+    expect(POWER_UNLOCK).toBe(800);
+    // photos: once each, a missing photo is free
+    let p = newGame(data, 'practice', 'medium', 'photo-1');
+    p = askPhoto(p, 'statue', null);
+    expect(p.time).toBe(0);
+    expect(photoUsed(p, 'statue')).toBe(false);
+    p = askPhoto(p, 'statue', { url: 'x', credit: 'y', page: 'z', km: 1.2 });
+    expect(p.time).toBe(30);
+    expect(photoUsed(p, 'statue')).toBe(true);
+    expect(askPhoto(p, 'statue', { url: 'x', credit: 'y', page: 'z' }).time).toBe(30);
+    // Final Approach: powers are locked
+    const fa = newGame(data, 'practice', 'medium', 'lock-1');
+    fa.seekerHand = ['refund', 'compass'];
+    fa.endgame = true;
+    const pr = playPower(E, fa, 0);
+    expect(pr.message).toBe('');
+    expect(pr.state.seekerHand.length).toBe(2);
+    // airport questions only know the major airports
+    expect(data.meta.airports.length).toBe(24);
+  });
+});
