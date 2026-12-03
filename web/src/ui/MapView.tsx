@@ -26,7 +26,17 @@ interface Props {
   trail?: number[];
   /** play a ride along this path */
   anim?: RideAnim | null;
+  /** sticky notes the player left on the map */
+  notes?: MapNote[];
+  /** the next tap on the map places a note */
+  placing?: boolean;
+  onPlace?: (lat: number, lon: number) => void;
+  onNote?: (id: string) => void;
 }
+
+export interface MapNote { id: string; lat: number; lon: number; text: string; at: number }
+
+const NOTE_SVG = '<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 4h16v10l-6 6H4zM14 20v-6h6M8 9h8M8 13h4"/></svg>';
 
 export interface RideAnim {
   path: number[];
@@ -207,6 +217,8 @@ export default function MapView(p: Props) {
       m.moveLayer('route-casing', 'st-sel');
       m.moveLayer('route', 'st-sel');
       const pick = (e: maplibregl.MapMouseEvent) => {
+        const L = latest.current;
+        if (L.placing && L.onPlace) { L.onPlace(e.lngLat.lat, e.lngLat.lng); return; }
         const r = 10;
         const fs = m.queryRenderedFeatures([[e.point.x - r, e.point.y - r], [e.point.x + r, e.point.y + r]], { layers: ['st-in', 'st-out', 'st-here'] });
         if (!fs.length) return;
@@ -299,6 +311,31 @@ export default function MapView(p: Props) {
     raf = requestAnimationFrame(frame);
     return () => { cancelAnimationFrame(raf); clearTimeout(clearT); };
   }, [p.anim?.key]);  // eslint-disable-line react-hooks/exhaustive-deps
+
+  // sticky notes: one DOM marker each
+  const markers = useRef<maplibregl.Marker[]>([]);
+  useEffect(() => {
+    const m = map.current;
+    if (!m) return;
+    for (const mk of markers.current) mk.remove();
+    markers.current = (p.notes ?? []).map((n) => {
+      const b = document.createElement('button');
+      b.type = 'button';
+      b.className = 'note-pin' + (n.text.trim() ? '' : ' empty');
+      b.innerHTML = NOTE_SVG;
+      const label = n.text.trim() ? n.text.trim().slice(0, 80) : 'Empty note';
+      b.title = label;
+      b.setAttribute('aria-label', 'Note: ' + label);
+      b.addEventListener('click', (ev) => { ev.stopPropagation(); latest.current.onNote?.(n.id); });
+      return new maplibregl.Marker({ element: b, anchor: 'bottom-left', offset: [-4, 4] }).setLngLat([n.lon, n.lat]).addTo(m);
+    });
+  }, [p.notes]);
+  useEffect(() => () => { for (const mk of markers.current) mk.remove(); }, []);
+
+  useEffect(() => {
+    const c = map.current?.getCanvas();
+    if (c) c.style.cursor = p.placing ? 'crosshair' : '';
+  }, [p.placing]);
 
   useEffect(() => {
     const m = map.current;

@@ -117,6 +117,8 @@ export function maskGame(g: GameState): GameState {
   return {
     ...g,
     hide: -1,
+    // the private key names the hiding station
+    seedKey: g.seedKey.split(':').slice(0, 2).join(':'),
     hand: g.hand.map(() => 'bonus5'),
     deck: [],
     discard: [],

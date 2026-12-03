@@ -409,3 +409,23 @@ details.howto[open] summary { border-bottom: 1px solid var(--hairline); }
 .handoff .score div + div { border-left: 1px solid #2c2b2a; }
 @media (prefers-reduced-motion: reduce) { .confirm, .confirm-wrap { animation: none; } .cf-bar i { transition: none; } }
 .seg button { display: inline-flex; align-items: center; justify-content: center; gap: 8px; }
+
+/* ---------- map notes */
+.note-btn { position: absolute; z-index: 6; top: 70px; right: 56px; display: inline-flex; align-items: center; gap: 6px; min-height: 40px; padding: 0 12px; border-radius: var(--r-wash); color: var(--ink); font-size: 14px; }
+.note-btn:hover { border-color: var(--line-strong); }
+.note-btn.on { background: var(--hl); border-color: var(--ink); }
+.note-btn .badge { min-width: 18px; height: 18px; padding: 0 5px; border-radius: 999px; background: var(--ink); color: var(--paper); font-size: 11px; display: inline-grid; place-items: center; font-variant-numeric: tabular-nums; }
+.note-hint { position: absolute; z-index: 9; left: 50%; transform: translateX(-50%); top: 128px; padding: 10px 16px; border-radius: var(--r-input); background: var(--hl); color: var(--ink); border: 1px solid var(--ink); font-size: 14px; white-space: nowrap; animation: rise 0.25s var(--ease); }
+.note-pin { width: 30px; height: 30px; display: grid; place-items: center; padding: 0; border: 1.5px solid var(--ink); border-radius: 6px 6px 6px 1px; background: var(--hl); color: var(--ink); cursor: pointer; transform: rotate(-4deg); transition: transform var(--t) var(--ease); }
+.note-pin:hover, .note-pin:focus-visible { transform: rotate(0deg) scale(1.08); }
+.note-pin.empty { background: var(--paper); }
+.note-card { width: min(460px, 100%); }
+.note-head { display: flex; align-items: flex-start; justify-content: space-between; gap: 12px; }
+.note-head .x { flex: none; }
+.note-card textarea { width: 100%; box-sizing: border-box; margin-top: 8px; padding: 12px; border: 1px solid var(--line-strong); border-radius: var(--r-input); background: #fdfdf2; font: inherit; font-size: 15px; line-height: 1.5; color: var(--ink); resize: vertical; min-height: 120px; }
+.note-card textarea:focus { outline: 2px solid var(--ink); outline-offset: 1px; }
+.note-foot { margin: 10px 0 0; }
+.sr { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); }
+@media (max-width: 640px) { .note-btn .lbl { display: none; } .note-btn { padding: 0 10px; } }
+@media (prefers-reduced-motion: reduce) { .note-pin, .note-hint { transition: none; animation: none; } }
+.note-head .x { width: 36px; height: 36px; border-radius: var(--r-btn); border: 0; background: var(--bone); display: grid; place-items: center; }

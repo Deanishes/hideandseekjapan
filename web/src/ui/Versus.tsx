@@ -14,6 +14,7 @@ import { Room } from '../net';
 import Game, { HIDER_ICON, HereSign, Log, type SeekerAction } from './Game';
 import Icon from './Icon';
 import MapView, { type RideAnim } from './MapView';
+import { useMapNotes } from './Notes';
 
 // ------------------------------------------------------------------ local persistence (guarded)
 function lsGet<T>(k: string): T | null {
@@ -755,6 +756,7 @@ function HiderView({ e, match, priv, opponent, notice, status, onExit, onPlay, o
     const t = setTimeout(() => setToast(null), 4000);
     return () => clearTimeout(t);
   }, [toast]);
+  const notes = useMapNotes(e, 'hider:' + g.seedKey);
   const shown = notice ?? toast ?? (proposal ? `${proposal.by} wants to ${proposal.label.charAt(0).toLowerCase() + proposal.label.slice(1)} · the team decides in ${proposal.left}s` : null);
   const over = priv ? priv.hand.length - HAND_LIMIT : 0;
   const [overCat, setOverCat] = useState<number | null>(null);
@@ -764,7 +766,8 @@ function HiderView({ e, match, priv, opponent, notice, status, onExit, onPlay, o
 
   return (
     <div className="game">
-      <MapView data={e.data} candidates={cand} here={g.here} selected={null} reveal={null} spot={priv?.hide ?? null} trail={trail} route={null} circles={[]} onSelect={() => {}} focus={focus} preview={null} anim={anim} />
+      <MapView data={e.data} candidates={cand} here={g.here} selected={null} reveal={null} spot={priv?.hide ?? null} trail={trail} route={null} circles={[]} onSelect={() => {}} focus={focus} preview={null} anim={anim} {...notes.mapProps} />
+      {notes.ui}
       <header className="hud glass">
         <button className="iconbtn" onClick={onExit} aria-label="Leave room"><Icon name="back" /></button>
         <div className="stat"><b>{fmtTime(g.time)}</b><span>Hidden for</span></div>

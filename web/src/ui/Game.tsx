@@ -12,6 +12,7 @@ import { journeyTo, shortestTree } from '../engine/routing';
 import { saveDaily, saveGame, streak } from '../storage';
 import Icon from './Icon';
 import MapView, { type Circle, type Preview, type RideAnim } from './MapView';
+import { useMapNotes } from './Notes';
 
 /** an action the seeker takes; in 1v1 it is sent to the hider's device, which applies it */
 export type SeekerAction =
@@ -419,13 +420,15 @@ export default function Game({ engine: E, initial, slot, onExit, onNewPractice, 
           : `${g.log.filter((l) => l.t === 'ask').length} questions · ${g.log.filter((l) => l.t === 'ride').length} rides`;
 
   const mapPreview = pv;
+  const notes = useMapNotes(E, g.seedKey);
 
   return (
     <div className={'game' + (g.endgame && !ended ? ' endgame' : '')}>
       <MapView
         data={E.data} candidates={candSet} here={g.here} selected={dest} reveal={ended ? g.hide : null}
-        route={journey?.path ?? null} circles={circles} onSelect={select} focus={focus} preview={mapPreview} anim={anim}
+        route={journey?.path ?? null} circles={circles} onSelect={select} focus={focus} preview={mapPreview} anim={anim} {...notes.mapProps}
       />
+      {notes.ui}
 
       <header className="hud glass">
         <button className="iconbtn" onClick={onExit} aria-label="Back to start"><Icon name="back" /></button>
