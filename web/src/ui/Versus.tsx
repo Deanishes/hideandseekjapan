@@ -7,7 +7,7 @@ import { buildQuestions } from '../engine/questions';
 import type { Category } from '../engine/questions';
 import { journeyTo, shortestTree } from '../engine/routing';
 import {
-  CONFIRM_SECONDS, EMOTES, radiusFor, GIVEUP_PENALTY, MAX_GROUP, SEEKER_MOVES, applyAct, hourlyDraws, bonusOf, finishRound, isGroup, joinMatch, leaders, maskGame,
+  CONFIRM_SECONDS, EMOTES, radiusFor, turnLabel, GIVEUP_PENALTY, MAX_GROUP, SEEKER_MOVES, applyAct, hourlyDraws, bonusOf, finishRound, isGroup, joinMatch, leaders, maskGame,
   newMatch, nextRound, roomCode, seekerLabel, seekersOf, startGroup, startRound, totals, writerOf, type Act, type Match, type MatchMode, type Player,
 } from '../engine/versus';
 import { Room } from '../net';
@@ -446,7 +446,7 @@ export default function Versus({ engine: E, onExit, initialCode }: { engine: Eng
   if (match.phase === 'pick') {
     if (amHider) return <HiderPick e={E} match={match} onPick={(id) => { const r = startRound(E, match, id); if (r) publish(r.match, r.priv); }} onExit={leave} status={status} />;
     return (
-      <Handoff kicker={`Round ${match.round} of ${match.rounds} · you seek${isGroup(match) && seekersOf(match).length > 1 ? ' as a team' : ''}`} title={<><em>{hiderName}</em> is hiding</>} footer={status}>
+      <Handoff kicker={`${turnLabel(match, match.round)} · you seek${isGroup(match) && seekersOf(match).length > 1 ? ' as a team' : ''}`} title={<><em>{hiderName}</em> is hiding</>} footer={status}>
         <p>They are choosing a station within <b>{fmtTime(match.radius)}</b> by train of <b>{startSt.en}</b>. You start there as soon as they are hidden.</p>
         {isGroup(match) && seekersOf(match).length > 1 && <p>You seek together with <b>{seekersOf(match).filter((i) => i !== myIdx).map((i) => match.players[i].name).join(', ')}</b>. When anyone on the team asks, rides or plays a card, the others get {CONFIRM_SECONDS} seconds to confirm or say no.</p>}
         <Scores match={match} />
@@ -532,7 +532,7 @@ export default function Versus({ engine: E, onExit, initialCode }: { engine: Eng
   if (match.phase === 'roundEnd' && last && spot) {
     const nextHider = match.players[match.hider].name;
     return (
-      <Handoff kicker={`Round ${last.round} of ${match.rounds} · ${last.found ? 'found' : 'seeker gave up'}`} title={<>{lastHider} hid for <em>{fmtTime(last.time + last.bonus)}</em></>} footer={status}>
+      <Handoff kicker={`${turnLabel(match, last.round)} · ${last.found ? 'found' : 'seeker gave up'}`} title={<>{lastHider} hid for <em>{fmtTime(last.time + last.bonus)}</em></>} footer={status}>
         <p>The hiding spot was <b>{spot.en}</b> ({spot.ja}).{last.bonus ? ` Includes a ${last.bonus} min time bonus from questions and cards.` : ''}{!last.found ? ` Includes the ${GIVEUP_PENALTY} min give-up penalty.` : ''}</p>
         <Scores match={match} />
         <p>Next: <b>{nextHider}</b> hides within <b>{fmtTime(radiusFor(match.round + 1))}</b> of {spot.en}{isGroup(match) ? '; everyone else seeks as a team' : ''}.</p>
@@ -554,7 +554,7 @@ export default function Versus({ engine: E, onExit, initialCode }: { engine: Eng
       <Scores match={match} />
       <ul className="rounds">
         {match.results.map((r) => (
-          <li key={r.round}><span>Round {r.round} · {match.players[r.hider].name} at {E.data.stations[r.spot].en}</span><span>{fmtTime(r.time + r.bonus)}</span></li>
+          <li key={r.round}><span>{turnLabel(match, r.round)} · {match.players[r.hider].name} at {E.data.stations[r.spot].en}</span><span>{fmtTime(r.time + r.bonus)}</span></li>
         ))}
       </ul>
       <div className="row">
@@ -633,7 +633,6 @@ function Scores({ match }: { match: Match }) {
 
 function Setup({ self, onSelf, onCreate, onJoin, onExit }: { self: Player; onSelf: (p: Player) => void; onCreate: (rounds: number, mode: MatchMode) => void; onJoin: (code: string) => void; onExit: () => void }) {
   const [mode, setMode] = useState<MatchMode>('duel');
-  const [rounds, setRounds] = useState(2);
   const [each, setEach] = useState(1);
   const [join, setJoin] = useState('');
   const named = self.name.trim().length > 0;
@@ -664,22 +663,13 @@ function Setup({ self, onSelf, onCreate, onJoin, onExit }: { self: Player; onSel
                 <button role="radio" aria-checked={mode === 'group'} className={mode === 'group' ? 'on' : ''} onClick={() => setMode('group')}><Icon name="users" size={16} />Group play</button>
               </div>
             </div>
-            {mode === 'duel' ? (
-              <div className="field">
-                <label>Rounds (each player hides this many / 2 times)</label>
-                <div className="seg">
-                  {[2, 4, 6].map((n) => <button key={n} className={rounds === n ? 'on' : ''} onClick={() => setRounds(n)}>{n} rounds</button>)}
-                </div>
+            <div className="field">
+              <label id="rds">Rounds (in each round, every player hides once)</label>
+              <div className="seg" role="radiogroup" aria-labelledby="rds">
+                {[1, 2, 3].map((n) => <button key={n} role="radio" aria-checked={each === n} className={each === n ? 'on' : ''} onClick={() => setEach(n)}>{n} {n === 1 ? 'Round' : 'Rounds'}</button>)}
               </div>
-            ) : (
-              <div className="field">
-                <label>Rounds (each player takes this many turns hiding)</label>
-                <div className="seg">
-                  {[1, 2, 3].map((n) => <button key={n} className={each === n ? 'on' : ''} onClick={() => setEach(n)}>{n} each</button>)}
-                </div>
-              </div>
-            )}
-            <button className="btn primary block" disabled={!named} onClick={() => onCreate(mode === 'duel' ? rounds : each, mode)}>Create room</button>
+            </div>
+            <button className="btn primary block" disabled={!named} onClick={() => onCreate(mode === 'duel' ? each * 2 : each, mode)}>Create room</button>
             <h2 style={{ marginTop: 28 }}>Join a room</h2>
             <div className="field">
               <label htmlFor="code">Room code</label>
@@ -730,7 +720,7 @@ function HiderPick({ e, match, onPick, onExit, status }: { e: Engine; match: Mat
         <div className="sep" />
         <div className="stat"><b>{reach.length.toLocaleString('en')}</b><span>Stations</span></div>
         <div className="spacer" />
-        <span className="role-pill"><Icon name="hide" size={14} /><span className="lbl">Round {match.round} · you hide</span></span>
+        <span className="role-pill"><Icon name="hide" size={14} /><span className="lbl">Round {Math.ceil(match.round / Math.max(1, match.players.length))} · you hide</span></span>
       </header>
       <HereSign s={start} e={e} label="Start" />
       {sel != null && journey && (

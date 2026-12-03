@@ -135,3 +135,8 @@
 @media (max-width: 520px) { .hx-info .in { padding: 20px; } .hx-info h2 { font-size: 24px; } }
 .hx-info .icon-only svg { width: 18px; height: 18px; }
 @media (max-width: 480px) { .hx-top .brand { font-size: 15px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; min-width: 0; } .hx-top { gap: 12px; } }
+.hx-fb { width: min(480px, calc(100vw - 32px)); }
+.hx-fb .lead a { color: var(--ink); text-decoration: underline; text-underline-offset: 3px; }
+.hx-top .row { flex-wrap: nowrap; gap: 8px; flex: none; }
+.hx-top .brand { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+@media (max-width: 480px) { .hx-top .row .btn.sm { padding: 0 10px; } .hx-top .hx-lbl { display: none; } .hx-top .brand { font-size: 15px; } }

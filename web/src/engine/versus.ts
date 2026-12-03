@@ -84,6 +84,13 @@ export function roomCode(): string {
   return s;
 }
 
+/** "Round 2 of 3 · turn 1 of 2": in each round every player hides once (a match turn is one hide) */
+export function turnLabel(m: Match, turn: number): string {
+  const n = Math.max(1, m.players.length);
+  const of = Math.max(1, Math.ceil(m.rounds / n));
+  return `Round ${Math.ceil(turn / n)} of ${of} · turn ${((turn - 1) % n) + 1} of ${n}`;
+}
+
 export function newMatch(e: Engine, code: string, host: Player, rounds: number, mode: MatchMode = 'duel'): Match {
   return {
     v: 1, code, rev: 1, by: host.id, phase: 'lobby', players: [host], rounds, round: 1, hider: 0,

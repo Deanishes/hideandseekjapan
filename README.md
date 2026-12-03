@@ -86,3 +86,7 @@ Unzip each into `data-raw/<zip name without .zip>/`, then `python3 pipeline/buil
   (not connected to the main network).
 * Daily results and streaks are stored in the browser only; there is no server leaderboard yet.
 * Mains frequency is approximated by prefecture (Shizuoka split at the Fuji River).
+
+## Licence
+
+The code is released under the [MIT Licence](LICENSE), © 2026 Dean Cook. The rail, station and map data keep their own licences, listed in the table above.

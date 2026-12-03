@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { joinMatch, keptHand, nextRound, seekerOf, seekersOf, startGroup, finishRound, leaders, type Match } from '../versus';
 import { hiderKeep, bonusMinutes, type GameState } from '../game';
-import { radiusFor } from '../versus';
+import { radiusFor, turnLabel } from '../versus';
 
 const base = (mode: 'duel' | 'group'): Match => ({
   v: 1, code: 'ABCDE', rev: 1, by: 'a', phase: 'lobby', players: [{ id: 'a', name: 'A' }], rounds: mode === 'group' ? 2 : 2,
@@ -50,5 +50,11 @@ describe('multiplayer', () => {
     expect(radiusFor(1)).toBe(210);
     expect(radiusFor(2)).toBe(270);
     expect(radiusFor(5)).toBe(270);
+  });
+
+  it('labels turns as rounds where everyone hides once', () => {
+    const m = { ...base('duel'), players: [{ id: 'a', name: 'A' }, { id: 'b', name: 'B' }], rounds: 4 };
+    expect(turnLabel(m, 1)).toBe('Round 1 of 2 · turn 1 of 2');
+    expect(turnLabel(m, 4)).toBe('Round 2 of 2 · turn 2 of 2');
   });
 });

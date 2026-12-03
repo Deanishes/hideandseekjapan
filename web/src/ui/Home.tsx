@@ -134,13 +134,42 @@ function Info({ open, onClose, n }: { open: boolean; onClose: () => void; n: str
   );
 }
 
-function Top({ st, onInfo }: { st: number; onInfo: () => void }) {
+function Feedback({ open, onClose }: { open: boolean; onClose: () => void }) {
+  const ref = useRef<HTMLDialogElement>(null);
+  useEffect(() => {
+    const d = ref.current;
+    if (!d) return;
+    if (open && !d.open) d.showModal?.();
+    if (!open && d.open) d.close();
+  }, [open]);
+  return (
+    <dialog ref={ref} className="hx-info hx-fb" aria-labelledby="hx-fb-title" onClose={onClose}
+      onClick={(e) => { if (e.target === e.currentTarget) onClose(); }}>
+      <div className="in">
+        <header>
+          <h2 id="hx-fb-title">Have feedback?</h2>
+          <button className="btn sm ghost icon-only" onClick={onClose} aria-label="Close"><Icon name="close" size={18} /></button>
+        </header>
+        <section>
+          <p className="lead">Email <a href="mailto:Dean@obsidea.com">Dean@obsidea.com</a> or report it through the <Ext href="https://github.com/Deanishes/hideandseekjapan/issues">GitHub Issues page</Ext>.</p>
+          <div className="social">
+            <a className="btn sm primary" href="mailto:Dean@obsidea.com?subject=Daily%20Ticket%20feedback"><Icon name="mail" size={16} />Email Dean</a>
+            <a className="btn sm ghost" href="https://github.com/Deanishes/hideandseekjapan/issues" target="_blank" rel="noopener noreferrer"><Icon name="external" size={16} />GitHub Issues</a>
+          </div>
+        </section>
+      </div>
+    </dialog>
+  );
+}
+
+function Top({ st, onInfo, onFeedback }: { st: number; onInfo: () => void; onFeedback: () => void }) {
   return (
     <header className="hx-top">
       <div className="brand">Daily Ticket: Hide and Seek in Japan</div>
       <div className="row">
         {st > 0 && <span className="hx-streak">{st}-day streak</span>}
-        <button className="btn sm ghost" onClick={onInfo} aria-haspopup="dialog"><Icon name="info" size={16} />Info</button>
+        <button className="btn sm ghost" onClick={onFeedback} aria-label="Feedback" aria-haspopup="dialog"><Icon name="mail" size={16} /><span className="hx-lbl">Feedback</span></button>
+        <button className="btn sm ghost" onClick={onInfo} aria-label="Info" aria-haspopup="dialog"><Icon name="info" size={16} /><span className="hx-lbl">Info</span></button>
       </div>
     </header>
   );
@@ -209,13 +238,15 @@ export default function Home(p: HomeProps) {
   const h = useHome(p);
   const [all, setAll] = useState(false);
   const [info, setInfo] = useState(false);
+  const [fb, setFb] = useState(false);
   const tilt = useTilt<HTMLElement>();
   const ts = h.todayStatus;
   const past = all ? h.past : h.past.slice(0, ARCHIVE_SHOWN);
   return (
     <div className="home hx hx-c">
       <div className="wrap">
-        <Top st={h.st} onInfo={() => setInfo(true)} />
+        <Top st={h.st} onInfo={() => setInfo(true)} onFeedback={() => setFb(true)} />
+        <Feedback open={fb} onClose={() => setFb(false)} />
         <Info open={info} onClose={() => setInfo(false)} n={h.n} />
         <section className="hx-c-hero" aria-labelledby="hx-c-title">
           <div className="hx-c-copy">
