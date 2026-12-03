@@ -61,7 +61,9 @@ export type Act =
   | { id: string; from: string; type: 'join'; name: string }
   | ({ id: string; from: string; label?: string } & SeekerMove)
   | { id: string; from: string; type: 'vote'; pid: string; yes: boolean }
-  | { id: string; from: string; type: 'emote'; text: string };
+  | { id: string; from: string; type: 'emote'; text: string }
+  /** group play: a seeker's map notes for the team (the hider's device ignores them) */
+  | { id: string; from: string; type: 'notes'; key: string; notes: { id: string; lat: number; lon: number; text: string; at: number; by?: string; deleted?: boolean }[] };
 
 export const SEEKER_MOVES = ['ask', 'ride', 'power', 'split', 'photo', 'giveup'];
 export const CONFIRM_SECONDS = 10;

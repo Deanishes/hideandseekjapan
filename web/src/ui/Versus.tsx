@@ -14,7 +14,8 @@ import { Room } from '../net';
 import Game, { HIDER_ICON, HereSign, Log, type SeekerAction } from './Game';
 import Icon from './Icon';
 import MapView, { type RideAnim } from './MapView';
-import { useMapNotes } from './Notes';
+import { clearRoomNotes, useMapNotes } from './Notes';
+import type { MapNote } from './MapView';
 
 // ------------------------------------------------------------------ local persistence (guarded)
 function lsGet<T>(k: string): T | null {
@@ -74,6 +75,8 @@ export default function Versus({ engine: E, onExit, initialCode }: { engine: Eng
   const [hostMode, setHostMode] = useState<MatchMode>('duel');
   /** my vote on the team's current proposal (resent until the hider has it) */
   const [vote, setVote] = useState<{ pid: string; yes: boolean } | null>(null);
+  /** the latest map notes another seeker sent this round */
+  const [teamNotes, setTeamNotes] = useState<{ key: string; notes: MapNote[]; n: number } | null>(null);
   /** when this device first saw each proposal, for its countdown */
   const seenAt = useRef<Record<string, number>>({});
   /** when we last received the room state from the other device (ms), and when we started waiting */
@@ -206,6 +209,11 @@ export default function Versus({ engine: E, onExit, initialCode }: { engine: Eng
   }, [match?.note?.id]);  // eslint-disable-line react-hooks/exhaustive-deps
   const lastNote = useRef<string | null>(match?.note?.id ?? null);
 
+  // multiplayer: notes belong to one round; once it is over they are wiped on every device
+  useEffect(() => {
+    if (code && match && match.phase !== 'seek') { clearRoomNotes(code); setTeamNotes(null); }
+  }, [code, match?.phase, match?.round]);  // eslint-disable-line react-hooks/exhaustive-deps
+
   // hider's device: a team proposal goes ahead after the countdown unless someone said no
   useEffect(() => {
     const p = match?.proposal;
@@ -245,6 +253,12 @@ export default function Versus({ engine: E, onExit, initialCode }: { engine: Eng
   function handleAct(a: Act) {
     const m = mRef.current;
     if (!m || a.from === self.id) return;
+    if (a.type === 'notes') {
+      // only seekers keep the team's notes; the hider's device never shows them
+      if (m.players[m.hider]?.id === self.id || m.phase !== 'seek') return;
+      setTeamNotes((t) => ({ key: a.key, notes: a.notes, n: (t?.n ?? 0) + 1 }));
+      return;
+    }
     if (a.type === 'emote') {
       setNotice(`${m.players.find((p) => p.id === a.from)?.name ?? 'Opponent'}: “${a.text}”`);
       return;
@@ -447,6 +461,11 @@ export default function Versus({ engine: E, onExit, initialCode }: { engine: Eng
           remote={{
             state: match.game, send: sendSeeker, pending: !!pending || !!proposal, opponent, emotes: EMOTES, onEmote: emote,
             pendingText: proposal ? (proposal.by === self.id ? `Waiting for your team to confirm · ${left}s` : 'Your team is deciding…') : undefined,
+            notes: isGroup(match) && seekersOf(match).length > 1 ? {
+              by: self.name.trim() || 'A seeker',
+              incoming: teamNotes && teamNotes.key === match.game.seedKey ? { notes: teamNotes.notes, n: teamNotes.n } : null,
+              send: (notes) => room.current?.sendAct({ id: uid(), from: self.id, type: 'notes', key: match.game!.seedKey, notes }),
+            } : undefined,
           }}
         />
         {proposal && proposal.by !== self.id && (

@@ -12,7 +12,7 @@ import { journeyTo, shortestTree } from '../engine/routing';
 import { saveDaily, saveGame, streak } from '../storage';
 import Icon from './Icon';
 import MapView, { type Circle, type Preview, type RideAnim } from './MapView';
-import { useMapNotes } from './Notes';
+import { useMapNotes, type NoteShare } from './Notes';
 
 /** an action the seeker takes; in 1v1 it is sent to the hider's device, which applies it */
 export type SeekerAction =
@@ -34,6 +34,8 @@ export interface Remote {
   /** extra HUD/log content from the 1v1 screen */
   emotes?: string[];
   onEmote?: (text: string) => void;
+  /** group play: map notes shared with the other seekers */
+  notes?: NoteShare;
 }
 
 interface Props {
@@ -420,7 +422,7 @@ export default function Game({ engine: E, initial, slot, onExit, onNewPractice, 
           : `${g.log.filter((l) => l.t === 'ask').length} questions · ${g.log.filter((l) => l.t === 'ride').length} rides`;
 
   const mapPreview = pv;
-  const notes = useMapNotes(E, g.seedKey);
+  const notes = useMapNotes(E, g.seedKey, remote?.notes);
 
   return (
     <div className={'game' + (g.endgame && !ended ? ' endgame' : '')}>

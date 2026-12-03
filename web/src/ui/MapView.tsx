@@ -34,7 +34,7 @@ interface Props {
   onNote?: (id: string) => void;
 }
 
-export interface MapNote { id: string; lat: number; lon: number; text: string; at: number }
+export interface MapNote { id: string; lat: number; lon: number; text: string; at: number; by?: string; deleted?: boolean }
 
 const NOTE_SVG = '<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 4h16v10l-6 6H4zM14 20v-6h6M8 9h8M8 13h4"/></svg>';
 
@@ -323,7 +323,7 @@ export default function MapView(p: Props) {
       b.type = 'button';
       b.className = 'note-pin' + (n.text.trim() ? '' : ' empty');
       b.innerHTML = NOTE_SVG;
-      const label = n.text.trim() ? n.text.trim().slice(0, 80) : 'Empty note';
+      const label = n.text.trim() ? (n.by ? n.by + ': ' : '') + n.text.trim().slice(0, 80) : 'Empty note';
       b.title = label;
       b.setAttribute('aria-label', 'Note: ' + label);
       b.addEventListener('click', (ev) => { ev.stopPropagation(); latest.current.onNote?.(n.id); });
