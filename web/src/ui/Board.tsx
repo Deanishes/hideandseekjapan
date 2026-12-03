@@ -1,4 +1,4 @@
-// "Today's board" on the daily end screen: opt-in, best-effort, read from the public relays.
+// "Today's board" on the daily end screen and the home page: opt-in, best-effort, read from the public relays.
 import { useEffect, useRef, useState } from 'react';
 import { DailyBoard, NAME_MAX, beatPercent, localPlayer, markPosted, postedDates, saveLocalPlayer, type BoardEntry, type BoardStatus } from '../board';
 import { fmtTime } from '../engine/data';
@@ -44,9 +44,8 @@ export default function TodaysBoard({ date, perfect, mine, isToday, startOpen = 
     <section className="lb" aria-labelledby="lb-title">
       <div className="lb-head">
         <h4 id="lb-title">{title}</h4>
-        <span className="small muted" role="status">{st.connected ? `${st.connected} of ${st.total} relays` : 'Connecting…'}</span>
+        {!st.connected && <span className="small muted" role="status">Connecting…</span>}
       </div>
-      <p className="lb-note">Best effort: this board lives on free public relays, with no server behind it. Entries can be missing, late or made up; times faster than the fastest train are thrown out.</p>
       {mine && !posted && (
         <div className="lb-form">
           <label className="small" htmlFor="lb-name">Post my time ({fmtTime(mine.final)}) as</label>
