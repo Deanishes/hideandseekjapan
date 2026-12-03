@@ -11,7 +11,6 @@ import { CATEGORIES, LINE_RIDE_USES, THERMO_USES, buildQuestions, categoryLocked
 import { cityName, cityOf } from '../engine/city';
 import { journeyTo, shortestTree } from '../engine/routing';
 import { dailyResults, saveDaily, saveGame, streak } from '../storage';
-import { triviaFor, type Trivia } from '../engine/trivia';
 import { PERSONAS } from '../engine/persona';
 import TodaysBoard from './Board';
 import { shareImage, shareInfo, shareText } from './share';
@@ -96,9 +95,6 @@ export function chimeFor(e: Engine, to: number, legs?: { line: number }[]): { re
   const last = [...(legs ?? [])].reverse().find((l) => l.line >= 0);
   return { region: e.data.meta.prefs[s.pref]?.region ?? 2, line: last?.line ?? s.lines[0] ?? 0 };
 }
-
-/** an arrival: a line of trivia about the station */
-export interface Arrival { id: number; trivia: Trivia; key: number }
 
 const CAT_ICON: Record<Category, string> = { radar: 'radar', thermo: 'thermo', matching: 'match', measuring: 'measure', transit: 'train', photo: 'camera', city: 'city', name: 'kanji', endgame: 'target' };
 const PHOTO_ICON: Record<PhotoKind, string> = { area: 'image', station: 'eye', statue: 'statue', mountain: 'mountain', shrine: 'torii', castle: 'castle', bridge: 'bridge' };
@@ -219,7 +215,6 @@ export default function Game({ engine: E, initial, slot, onExit, onNewPractice, 
   const [photoSel, setPhotoSel] = useState<PhotoKind | null>(null);
   const [photoBusy, setPhotoBusy] = useState(false);
   const [anim, setAnim] = useState<RideAnim | null>(null);
-  const [arrival, setArrival] = useState<Arrival | null>(null);
   const [clue, setClue] = useState(false);
   const S = E.data.stations;
   const here = S[g.here];
@@ -232,11 +227,6 @@ export default function Game({ engine: E, initial, slot, onExit, onNewPractice, 
     return () => clearTimeout(t);
   }, [toast]);
 
-  useEffect(() => {
-    if (!arrival) return;
-    const t = setTimeout(() => setArrival(null), 8000);
-    return () => clearTimeout(t);
-  }, [arrival]);
 
   const tree = useMemo(() => shortestTree(E.net, g.here), [E, g.here]);
   const ctx = useMemo(() => askContext(E, g, tree), [E, g, tree]);
@@ -355,9 +345,6 @@ export default function Game({ engine: E, initial, slot, onExit, onNewPractice, 
         setAnim({ path, ms, key: g.log.length });
         const chime = chimeFor(E, l.to, l.legs);
         setTimeout(() => playArrive(chime), ms);
-        // a line of trivia about the station you arrive at
-        const arr: Arrival = { id: l.to, trivia: triviaFor(E.data, l.to), key: g.log.length };
-        setTimeout(() => setArrival(arr), Math.min(ms, 4000));
         if (g.status === 'playing') {
           const bits = [`${S[l.to].en}: nobody here`];
           if (l.swept) bits.push(`${l.swept} more ruled out from the window`);
@@ -563,7 +550,6 @@ export default function Game({ engine: E, initial, slot, onExit, onNewPractice, 
           <button className="x" onClick={() => setClue(false)} aria-label="Close"><Icon name="close" size={16} /></button>
         </div>
       )}
-      {arrival && !clue && <ArrivalCard a={arrival} e={E} onClose={() => setArrival(null)} />}
       <div className="map-side">
         <div className="legend glass">
         <span><i style={{ background: 'var(--ink)' }} />Still possible</span>
@@ -1147,18 +1133,6 @@ function EndCard({ g, e, bonus, onClose, onExit, onNewPractice }: { g: GameState
         </div>
       </div>
     </div>
-  );
-}
-
-/** the small card after arriving somewhere: a line of trivia */
-function ArrivalCard({ a, e, onClose }: { a: Arrival; e: Engine; onClose: () => void }) {
-  const s = e.data.stations[a.id];
-  return (
-    <aside key={a.key} className="arrive glass" aria-live="polite">
-      <p className="arrive-fact"><span className="muted">{a.trivia.pref} · </span>{a.trivia.fact}</p>
-      {a.trivia.station && <p className="arrive-st">{s.en}: {a.trivia.station}</p>}
-      <button className="x" onClick={onClose} aria-label="Close"><Icon name="close" size={14} /></button>
-    </aside>
   );
 }
 

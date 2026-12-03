@@ -5,7 +5,6 @@ import { majorAirportsOnly, type GameData, type Station } from '../data';
 import { buildNetwork } from '../routing';
 import { newGame, ask, buildQuestions, askContext, shortestTree, perfectTime, finalTime, type Engine } from '../game';
 import { PERSONAS, PERSONA_EPOCH, PERSONA_IDS, PERSONA_MIN, dailyPersona, personaPool, practicePersona } from '../persona';
-import { PREF_FACTS, stationFact, triviaFor } from '../trivia';
 import { beatPercent, cleanEntry, cleanName, ranked, MAX_FINAL, NAME_MAX } from '../../board';
 import { marks, shareInfo, shareText } from '../../ui/share';
 
@@ -94,26 +93,6 @@ describe('hider personalities', () => {
       return;
     }
     throw new Error('no suitable question found');
-  });
-});
-
-describe('station trivia', () => {
-  it('has facts for all 47 prefectures', () => {
-    expect(PREF_FACTS.length).toBe(47);
-    expect(data.meta.prefs.length).toBe(47);
-    for (const f of PREF_FACTS) {
-      expect(f.length).toBeGreaterThanOrEqual(2);
-      for (const t of f) expect(t.length).toBeLessThan(110);
-    }
-  });
-  it('gives a line for every station', () => {
-    for (const id of data.playable) {
-      const t = triviaFor(data, id);
-      expect(t.fact.length).toBeGreaterThan(10);
-      expect(t.pref).toBe(data.meta.prefs[S[id].pref].en);
-    }
-    const wk = data.playable.find((id) => S[id].en === 'Wakkanai')!;
-    expect(stationFact(data, wk)).toMatch(/northernmost/);
   });
 });
 

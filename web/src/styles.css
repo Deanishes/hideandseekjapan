@@ -751,16 +751,13 @@ details.howto[open] summary { border-bottom: 1px solid var(--hairline); }
 .fx.persona { color: var(--ink); background: var(--paper); border-color: var(--line-strong); cursor: pointer; font: inherit; font-size: 12px; }
 .fx.persona.on { background: var(--hl); border-color: var(--ink); }
 @media (max-width: 560px) { .fx.persona .lbl { display: none; } }
-/* arriving somewhere: a line of trivia, under the station sign */
-.persona-clue, .arrive { position: absolute; z-index: 6; left: 10px; top: 192px; width: min(300px, calc(100vw - 84px)); padding: 10px 34px 10px 12px; border-radius: var(--r-wash); background: var(--paper); font-size: 13px; line-height: 1.4; animation: card-in 0.35s var(--ease); }
+.persona-clue { position: absolute; z-index: 6; left: 10px; top: 192px; width: min(300px, calc(100vw - 84px)); padding: 10px 34px 10px 12px; border-radius: var(--r-wash); background: var(--paper); font-size: 13px; line-height: 1.4; animation: card-in 0.35s var(--ease); }
 @keyframes card-in { from { opacity: 0; transform: translateY(8px); } }
 .persona-clue .kicker { font-size: 11px; letter-spacing: 0.06em; text-transform: uppercase; color: var(--ash); display: flex; align-items: center; gap: 6px; }
 .persona-clue p { margin: 6px 0 0; }
-.persona-clue .x, .arrive .x { position: absolute; top: 6px; right: 6px; width: 26px; height: 26px; border-radius: var(--r-btn); border: 0; background: var(--bone); display: grid; place-items: center; color: var(--ink); }
-.arrive p { margin: 0; }
-.arrive .arrive-st { margin-top: 4px; color: var(--ash); font-size: 12px; }
-@media (max-width: 560px) { .persona-clue, .arrive { top: 204px; } }
-@media (prefers-reduced-motion: reduce) { .arrive, .persona-clue { animation: none; } }
+.persona-clue .x { position: absolute; top: 6px; right: 6px; width: 26px; height: 26px; border-radius: var(--r-btn); border: 0; background: var(--bone); display: grid; place-items: center; color: var(--ink); }
+@media (max-width: 560px) { .persona-clue { top: 204px; } }
+@media (prefers-reduced-motion: reduce) { .persona-clue { animation: none; } }
 
 /* end screen: share buttons and today's board */
 .share-row { flex-wrap: wrap; }

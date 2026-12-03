@@ -1,4 +1,4 @@
-// Share card, today's board, hider personality, trivia and regional chimes, on a fixed date
+// Share card, today's board, hider personality and regional chimes, on a fixed date
 // (6 Dec 2026, a day with a personality). The board uses the local relay only.
 const { chromium } = require('playwright');
 const mqtt = require(__dirname + '/../../web/node_modules/mqtt');
@@ -95,7 +95,7 @@ function publishRetained(entries) {
       await clearPops(P);
       if (await P.locator('.focus .x').count()) await P.locator('.focus .x').first().click();
     }
-    // ride somewhere else first: trivia and a chime
+    // ride somewhere else first: a regional chime, and no trivia card
     const g = await P.evaluate((d) => JSON.parse(localStorage.getItem('hsj:game:daily:' + d)), DATE);
     if (!g.persona) fail('no personality in the saved game');
     const stations = await P.evaluate(async () => (await (await fetch('data/stations.json')).json()).map((s) => ({ id: s.id, en: s.en, ja: s.ja })));
@@ -108,11 +108,9 @@ function publishRetained(entries) {
     await first.click();
     await P.evaluate(() => { window.__notes = []; });
     await P.getByRole('button', { name: /^Ride ·/ }).click();
-    await P.locator('.arrive').waitFor({ timeout: 20000 });
-    await P.waitForTimeout(700);
-    const arr = await P.locator('.arrive').innerText();
-    console.log(name, 'arrival:', arr.replace(/\n/g, ' | '));
-    if (!(await P.locator('.arrive .arrive-fact').count())) fail('no trivia on arrival');
+    await P.waitForFunction(() => window.__notes.length >= 10, null, { timeout: 25000 });
+    await P.waitForTimeout(1500);
+    if (await P.locator('.arrive').count()) fail('trivia card still shown on arrival');
     await P.screenshot({ path: `${OUT}feat-arrive-${name}.png` });
     const notes1 = await P.evaluate(() => window.__notes.slice());
     console.log(name, 'chime notes', notes1.length, notes1.slice(0, 8).join(' '));
