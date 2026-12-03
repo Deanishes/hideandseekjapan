@@ -782,3 +782,32 @@ details.howto[open] summary { border-bottom: 1px solid var(--hairline); }
 .lb-list .medal-dot { width: 12px; height: 12px; }
 .lb-input { flex: 1; min-width: 0; height: 40px; padding: 8px 12px; border-radius: var(--r-input); border: 1px solid var(--line-strong); background: var(--paper); color: var(--ink); font: inherit; font-size: 15px; }
 .settings .set-note { margin: 0; max-width: 46ch; }
+
+/* ---- end of a hunt: the countdown's skyline and train behind the result, the station's photo, the board beside it */
+.end-top { position: relative; overflow: hidden; padding-bottom: 84px; }
+.end-top > :not(.end-scene) { position: relative; z-index: 1; }
+.end-scene { position: absolute; left: 50%; bottom: 0; width: min(100%, 620px); height: 78px; transform: translateX(-50%); opacity: 0.5; pointer-events: none;
+  -webkit-mask-image: linear-gradient(90deg, transparent, #000 14%, #000 86%, transparent); mask-image: linear-gradient(90deg, transparent, #000 14%, #000 86%, transparent); }
+.end-svg { display: block; width: 100%; height: 100%; overflow: hidden; }
+.end-photo { position: relative; margin: 0; aspect-ratio: 16 / 9; background: var(--bone); overflow: hidden; border-bottom: 1px solid var(--hairline); }
+.end-photo:not(.in)::before { content: ''; position: absolute; inset: 0; background: linear-gradient(100deg, transparent 30%, rgba(255, 255, 255, 0.55) 50%, transparent 70%); background-size: 220% 100%; animation: photo-wait 1.4s linear infinite; }
+@keyframes photo-wait { from { background-position: 120% 0; } to { background-position: -120% 0; } }
+.end-photo img { display: block; width: 100%; height: 100%; object-fit: cover; opacity: 0; transition: opacity 0.5s ease; }
+.end-photo.in img { opacity: 1; }
+.end-photo figcaption { position: absolute; left: 0; right: 0; bottom: 0; padding: 3px 8px; font-size: 10px; line-height: 1.4; background: rgba(12, 10, 8, 0.5); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.end-photo figcaption a { color: #fff; text-decoration: none; }
+.end-photo figcaption a:hover { text-decoration: underline; }
+.modal.end-card.wide { width: min(960px, 100%); }
+.end-card .end-side .lb { margin: 0; }
+.end-card .end-foot { margin-top: 4px; }
+@media (min-width: 820px) {
+  .end-card.wide .end-grid { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); column-gap: 24px; align-items: start; }
+  .end-card.wide .end-foot { grid-column: 1 / -1; }
+  .end-card.wide .end-side { position: sticky; top: 0; }
+}
+.tip-wrap { position: relative; display: inline-flex; }
+.tip { position: absolute; bottom: calc(100% + 8px); left: 50%; transform: translateX(-50%); padding: 6px 10px; border-radius: var(--r-input); background: var(--ink); color: var(--paper); font-size: 13px; white-space: nowrap; pointer-events: none; animation: tip-in 0.2s ease both; z-index: 2; }
+.tip::after { content: ''; position: absolute; top: 100%; left: 50%; margin-left: -5px; border: 5px solid transparent; border-top-color: var(--ink); }
+@keyframes tip-in { from { opacity: 0; transform: translate(-50%, 4px); } to { opacity: 1; transform: translate(-50%, 0); } }
+@media (prefers-reduced-motion: reduce) { .end-photo:not(.in)::before { animation: none; } .tip { animation: none; } }
+@media (max-width: 440px) { .stats b { font-size: 19px; white-space: nowrap; } .stats div { padding: 10px; } }

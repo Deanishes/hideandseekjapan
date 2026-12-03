@@ -300,21 +300,19 @@ export function canvasBlob(cv: HTMLCanvasElement): Promise<Blob> {
 }
 
 /** share the image (Web Share API with files), else download it; returns what happened */
-export async function shareImage(i: ShareInfo): Promise<'shared' | 'downloaded' | 'cancelled'> {
-  const blob = await canvasBlob(await drawTicket(i));
-  const name = (i.title.replace(/[^a-z0-9]+/gi, '-').replace(/^-|-$/g, '').toLowerCase() || 'daily-ticket') + '.png';
-  const file = typeof File === 'function' ? new File([blob], name, { type: 'image/png' }) : null;
-  const nav = navigator as Navigator & { canShare?: (d: ShareData) => boolean };
-  if (file && nav.share && nav.canShare?.({ files: [file] })) {
+/** put the ticket image on the clipboard; where a browser can't hold images there, the PNG downloads instead */
+export async function copyImage(i: ShareInfo): Promise<'copied' | 'downloaded'> {
+  // the blob is passed as a promise so Safari still counts the click as the reason for the write
+  const blob = drawTicket(i).then(canvasBlob);
+  const CI = (window as unknown as { ClipboardItem?: typeof ClipboardItem }).ClipboardItem;
+  if (CI && navigator.clipboard?.write) {
     try {
-      await nav.share({ files: [file], text: shareText(i) });
-      return 'shared';
-    } catch (e) {
-      if ((e as Error)?.name === 'AbortError') return 'cancelled';
-      // fall through to a download
-    }
+      await navigator.clipboard.write([new CI({ 'image/png': blob })]);
+      return 'copied';
+    } catch { /* fall back to a download */ }
   }
-  const url = URL.createObjectURL(blob);
+  const name = (i.title.replace(/[^a-z0-9]+/gi, '-').replace(/^-|-$/g, '').toLowerCase() || 'daily-ticket') + '.png';
+  const url = URL.createObjectURL(await blob);
   const a = document.createElement('a');
   a.href = url;
   a.download = name;

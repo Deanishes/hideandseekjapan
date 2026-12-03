@@ -104,10 +104,10 @@ describe('daily board', () => {
     expect(removedAt({ id: 'p_abcd1234', name: 'A', final: 100, asks: 1, rides: 1, at: 5 }, 'p_abcd1234')).toBeNull();
     expect(cleanEntry({ id: 'p_abcd1234', gone: true, at: 5 }, 'p_abcd1234', 50)).toBeNull();
   });
-  const ok = { id: 'p_abc123', name: 'Dean', color: '#ff6b4a', final: 300, asks: 9, rides: 5, at: 1 };
+  const ok = { id: 'p_abc123', name: 'Dean', color: '#ff6b4a', final: 400, asks: 9, rides: 5, at: 1 };
   it('accepts a good entry and recomputes the medal', () => {
     const e = cleanEntry({ ...ok, medal: 'conductor' }, 'p_abc123', 100)!;
-    expect(e.final).toBe(300);
+    expect(e.final).toBe(400);
     expect(e.medal).toBe('silver');
   });
   it('rejects implausible or mismatched entries', () => {

@@ -281,13 +281,13 @@ describe('engine', () => {
     expect(g.hand.length).toBe(3);
     expect(g.log.some((l) => l.t === 'curse')).toBe(false);
   });
-  it('single player medals: Conductor to +75%, Gold to +150%, Silver to +300%, Bronze beyond', () => {
-    expect(medalFor(175, 100)).toBe('conductor');
-    expect(medalFor(176, 100)).toBe('gold');
-    expect(medalFor(250, 100)).toBe('gold');
-    expect(medalFor(251, 100)).toBe('silver');
-    expect(medalFor(400, 100)).toBe('silver');
-    expect(medalFor(401, 100)).toBe('bronze');
+  it('single player medals: Conductor to ×2.1875, Gold to ×3.125, Silver to ×5, Bronze beyond', () => {
+    expect(medalFor(218, 100)).toBe('conductor');
+    expect(medalFor(219, 100)).toBe('gold');
+    expect(medalFor(312, 100)).toBe('gold');
+    expect(medalFor(313, 100)).toBe('silver');
+    expect(medalFor(500, 100)).toBe('silver');
+    expect(medalFor(501, 100)).toBe('bronze');
     const g = newGame(data, 'practice', 'medium', 'medal-1');
     const p = perfectTime(E, g);
     expect(p).toBe(Math.round(shortestTree(net, g.start).time[g.hide]));

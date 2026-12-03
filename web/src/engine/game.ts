@@ -742,8 +742,9 @@ export type Medal = 'conductor' | 'gold' | 'silver' | 'bronze';
 export function perfectTime(e: Engine, g: GameState): number {
   return Math.round(shortestTree(e.net, g.start).time[g.hide]);
 }
-/** Conductor within +75% of the perfect time, Gold within +150%, Silver within +300%, Bronze beyond that (only when found) */
-export const MEDAL_LIMITS = { conductor: 1.75, gold: 2.5, silver: 4 };
+/** medal limits as multiples of the perfect time (only when found): 25% more time than the first limits
+ * (×1.75, ×2.5, ×4), so Conductor up to ×2.1875, Gold up to ×3.125, Silver up to ×5, Bronze beyond that */
+export const MEDAL_LIMITS = { conductor: 1.75 * 1.25, gold: 2.5 * 1.25, silver: 4 * 1.25 };
 export const MEDALS: Medal[] = ['conductor', 'gold', 'silver', 'bronze'];
 export function medalFor(final: number, perfect: number): Medal {
   if (final <= perfect * MEDAL_LIMITS.conductor) return 'conductor';

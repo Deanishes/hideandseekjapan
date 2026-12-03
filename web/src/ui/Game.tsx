@@ -13,7 +13,9 @@ import { journeyTo, shortestTree } from '../engine/routing';
 import { dailyResults, saveDaily, saveGame, streak } from '../storage';
 import { PERSONAS } from '../engine/persona';
 import TodaysBoard from './Board';
-import { shareImage, shareInfo, shareText } from './share';
+import { copyImage, shareInfo, shareText } from './share';
+import { RailScene } from './Countdown';
+import { stationPhoto } from '../engine/photo';
 import Icon from './Icon';
 import { useActivity } from './Activity';
 import { useCardPops } from './CardPop';
@@ -1120,6 +1122,26 @@ export function Log({ g, e, large }: { g: GameState; e: Engine; large?: boolean 
   );
 }
 
+/** the hiding station's own photo, above its name sign at the end of a hunt; nothing if none is found */
+function StationPhoto({ s }: { s: Station }) {
+  const [ph, setPh] = useState<Photo | null | undefined>(undefined);
+  const [loaded, setLoaded] = useState(false);
+  useEffect(() => {
+    let on = true;
+    setPh(undefined);
+    setLoaded(false);
+    stationPhoto(s).then((p) => { if (on) setPh(p); });
+    return () => { on = false; };
+  }, [s.id]);  // eslint-disable-line react-hooks/exhaustive-deps
+  if (ph === null) return null;
+  return (
+    <figure className={'end-photo' + (loaded ? ' in' : '')}>
+      {ph && <img src={ph.url} alt={`${s.en} station`} onLoad={() => setLoaded(true)} onError={() => setPh(null)} />}
+      {ph && loaded && <figcaption><a href={ph.page} target="_blank" rel="noopener noreferrer">{ph.credit}</a></figcaption>}
+    </figure>
+  );
+}
+
 function EndCard({ g, e, bonus, onClose, onExit, onNewPractice }: { g: GameState; e: Engine; bonus: number; onClose: () => void; onExit: () => void; onNewPractice?: () => void }) {
   const S = e.data.stations;
   const hide = S[g.hide];
@@ -1133,10 +1155,12 @@ function EndCard({ g, e, bonus, onClose, onExit, onNewPractice }: { g: GameState
   const info = shareInfo(g, S[g.start], finalTime(g), medal);
   const [copied, setCopied] = useState(false);
   const [shared, setShared] = useState<string | null>(null);
+  const sharedT = useRef<ReturnType<typeof setTimeout>>();
   const doShare = () => {
-    setShared('Making the ticket…');
-    shareImage(info).then((r) => setShared(r === 'shared' ? 'Shared' : r === 'downloaded' ? 'Saved the image' : null)).catch(() => setShared('Could not make the image'));
+    const show = (t: string) => { setShared(t); clearTimeout(sharedT.current); sharedT.current = setTimeout(() => setShared(null), 2200); };
+    copyImage(info).then((r) => show(r === 'copied' ? 'Copied to Clipboard' : 'Saved the image')).catch(() => show('Could not make the image'));
   };
+  useEffect(() => () => clearTimeout(sharedT.current), []);
   const copy = () => {
     const t = shareText(info);
     (navigator.clipboard?.writeText(t) ?? Promise.reject()).then(() => setCopied(true)).catch(() => { prompt('Copy your result:', t); });
@@ -1146,8 +1170,9 @@ function EndCard({ g, e, bonus, onClose, onExit, onNewPractice }: { g: GameState
   const first = daily ? dailyResults()[dateKey] : undefined;
   return (
     <div className="overlay" role="dialog" aria-modal="true" aria-labelledby="end-title">
-      <div className="modal">
+      <div className={'modal end-card' + (daily ? ' wide' : '')}>
         <div className="end-top">
+          <div className="end-scene" aria-hidden="true"><RailScene className="end-svg" /></div>
           <div className="kind" style={{ fontSize: 11, letterSpacing: '0.16em', textTransform: 'uppercase', color: 'var(--muted)' }}>{title}</div>
           <h3 id="end-title" className="display" style={{ fontWeight: 400, fontSize: 24, margin: '8px 0 0' }}>{found ? 'Found them!' : 'The hider got away'}</h3>
           {found && <div className="big">{fmtTime(finalTime(g))}</div>}
@@ -1156,8 +1181,10 @@ function EndCard({ g, e, bonus, onClose, onExit, onNewPractice }: { g: GameState
             {found ? `${fmtTime(g.time)} game time${bonus ? ` + ${bonus} min time bonus (${g.qBonus ?? 0} from questions${cardBonus(g) ? `, ${cardBonus(g)} from the hider's cards` : ''})` : ''}` : `${fmtTime(g.time)} played`}
           </div>
         </div>
-        <div className="body">
+        <div className="body end-grid">
+          <div className="end-main">
           <div className="sign-lg">
+            <StationPhoto s={hide} />
             <div className="top"><div className="ja">{hide.ja}</div><div className="en">{hide.en}</div></div>
             <div className="bar" />
             <div className="foot">Hiding spot · {e.data.meta.prefs[hide.pref]?.en}</div>
@@ -1168,11 +1195,13 @@ function EndCard({ g, e, bonus, onClose, onExit, onNewPractice }: { g: GameState
             <div><b>{fmtKm(stDist(S[g.start], hide))}</b><span>from start</span></div>
           </div>
           <div className="row share-row" style={{ marginBottom: 10 }}>
-            <button className="btn primary" onClick={doShare}><Icon name="share" size={18} />Share</button>
+            <span className="tip-wrap">
+              <button className="btn primary" onClick={doShare}><Icon name="share" size={18} />Share</button>
+              {shared && <span className="tip" role="status">{shared}</span>}
+            </span>
             <button className="btn" onClick={copy}><Icon name={copied ? 'check' : 'copy'} size={18} />{copied ? 'Copied!' : 'Copy text'}</button>
             {onNewPractice && <button className="btn" onClick={onNewPractice}>New practice hunt</button>}
           </div>
-          {shared && <p className="small muted" role="status" style={{ margin: '-2px 0 10px' }}>{shared}</p>}
           <div className="medal-scale" aria-label="Medal times for this hunt">
             <div className="micro">Perfect time {fmtTime(perfect)}: the fastest train ride from {S[g.start].en} to {hide.en}</div>
             <ul>
@@ -1186,8 +1215,9 @@ function EndCard({ g, e, bonus, onClose, onExit, onNewPractice }: { g: GameState
             </ul>
           </div>
           {g.mode === 'daily' && <p className="small">Streak: {streak(dateKey)} day(s). The next daily hunt starts at midnight Japan time. Only your first attempt counts.</p>}
-          {daily && <TodaysBoard date={dateKey} perfect={perfect} isToday={dateKey === jstDateKey()} mine={first?.found ? { final: first.final, asks: first.asks, rides: first.rides } : null} />}
-          <div className="row">
+          </div>
+          {daily && <div className="end-side"><TodaysBoard date={dateKey} perfect={perfect} isToday={dateKey === jstDateKey()} startOpen mine={first?.found ? { final: first.final, asks: first.asks, rides: first.rides } : null} /></div>}
+          <div className="row end-foot">
             <button className="btn ghost" onClick={onClose}><Icon name="map" size={18} />Look at the map</button>
             <button className="btn ghost" onClick={onExit}><Icon name="home" size={18} />Home</button>
           </div>

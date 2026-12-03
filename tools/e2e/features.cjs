@@ -67,6 +67,19 @@ function publishRetained(entries) {
         return o;
       };
     });
+    // the station photo at the end: Wikidata and Commons answered locally, with a picture made here
+    const jpeg = await (async () => {
+      const t = await ctx.newPage();
+      await t.setViewportSize({ width: 960, height: 540 });
+      await t.setContent('<body style="margin:0;background:linear-gradient(135deg,#2a6f97,#e4f222)"><h1 style="font:400 90px sans-serif;color:#fff;margin:180px 60px">TEST STATION</h1></body>');
+      const b = await t.screenshot({ type: 'jpeg' });
+      await t.close();
+      return b;
+    })();
+    let photoAsked = 0;
+    await ctx.route('https://query.wikidata.org/**', (r) => { photoAsked++; r.fulfill({ contentType: 'application/sparql-results+json', body: JSON.stringify({ results: { bindings: [{ img: { value: 'http://commons.wikimedia.org/wiki/Special:FilePath/Test%20station.jpg' }, label: { value: 'x' } }] } }) }); });
+    await ctx.route('https://commons.wikimedia.org/w/api.php**', (r) => r.fulfill({ contentType: 'application/json', body: JSON.stringify({ query: { pages: { 1: { title: 'File:Test station.jpg', imageinfo: [{ thumburl: 'https://upload.wikimedia.org/test-station.jpg', url: 'https://upload.wikimedia.org/test-station.jpg', descriptionurl: 'https://commons.wikimedia.org/wiki/File:Test_station.jpg', mime: 'image/jpeg', width: 960, height: 540, extmetadata: { Artist: { value: 'Test Author' }, LicenseShortName: { value: 'CC BY-SA 4.0' } } }] } } } }) }));
+    await ctx.route('https://upload.wikimedia.org/**', (r) => r.fulfill({ contentType: 'image/jpeg', body: jpeg }));
     const P = await ctx.newPage();
     P.on('pageerror', (e) => errs.push(name + ' ' + e.message));
     P.on('console', (m) => m.type() === 'error' && !/WebSocket|ERR_/.test(m.text()) && errs.push(name + ' ' + m.text()));
@@ -133,6 +146,17 @@ function publishRetained(entries) {
     await P.getByRole('button', { name: /^Ride ·/ }).click();
     await P.locator('#end-title').waitFor({ timeout: 30000 });
     await P.waitForTimeout(800);
+    // the station's photo above its name, with its credit
+    await P.locator('.end-photo.in img').waitFor({ timeout: 10000 });
+    const cap = await P.locator('.end-photo figcaption').innerText();
+    if (!/Test Author · CC BY-SA 4.0/.test(cap)) fail('photo credit missing: ' + cap);
+    if (!(await P.locator('.end-top .end-scene .cd-train').count())) fail('no train scene on the end card');
+    // the board is right on the card, wide on desktop
+    await P.locator('.end-card .lb-list li, .end-card .lb-form').first().waitFor({ timeout: 15000 });
+    const mw = await P.locator('.modal.end-card').evaluate((m) => m.getBoundingClientRect().width);
+    console.log(name, 'end card width', Math.round(mw), 'photo lookups', photoAsked);
+    if (name === 'desk' && mw < 900) fail('end card not wider');
+    await P.waitForTimeout(3500);
     const end = await P.locator('.modal').innerText();
     if (/stamp/i.test(end)) fail('stamp text still on the end card');
     await P.screenshot({ path: `${OUT}feat-end-${name}.png` });
@@ -142,15 +166,21 @@ function publishRetained(entries) {
     console.log(name, 'copied:\n' + txt);
     if (!txt.includes('hideandseekjapan.com') || txt.includes(hideSt.en) || txt.includes(hideSt.ja)) fail('bad share text');
     if (!/🟨|⬛/.test(txt) || !txt.includes('🚃')) fail('share text has no squares or rides');
-    // share: no Web Share with files in headless Chromium, so the PNG downloads
-    const [dl] = await Promise.all([P.waitForEvent('download'), P.getByRole('button', { name: /^Share$/ }).click()]);
-    await dl.saveAs(`${OUT}feat-share-ticket-${name}.png`);
-    const size = fs.statSync(`${OUT}feat-share-ticket-${name}.png`).size;
-    console.log(name, 'ticket png', dl.suggestedFilename(), size, 'bytes');
-    if (size < 20000) fail('ticket image too small');
+    // share: the ticket image goes on the clipboard, with a tooltip
+    await P.getByRole('button', { name: /^Share$/ }).click();
+    await P.locator('.tip', { hasText: 'Copied to Clipboard' }).waitFor({ timeout: 10000 });
+    await P.screenshot({ path: `${OUT}feat-share-tip-${name}.png` });
+    const png = await P.evaluate(async () => {
+      const items = await navigator.clipboard.read();
+      const b = await items[0].getType('image/png');
+      return Array.from(new Uint8Array(await b.arrayBuffer()));
+    });
+    fs.writeFileSync(`${OUT}feat-share-ticket-${name}.png`, Buffer.from(png));
+    console.log(name, 'ticket png on the clipboard', png.length, 'bytes');
+    if (png.length < 20000) fail('ticket image too small');
+    await P.locator('.tip').waitFor({ state: 'detached', timeout: 5000 });
 
-    // today's board: opt in, post, see the share beaten
-    await P.getByRole('button', { name: /Today’s board/ }).click();
+    // today's board, already open on the card: opt in, post, see the share beaten
     await P.locator('.lb-list li').first().waitFor({ timeout: 15000 });
     if (name === 'mob') {
       await P.locator('#lb-name').fill('  Tester‮  ');

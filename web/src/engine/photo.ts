@@ -137,6 +137,78 @@ async function nearestPhoto(kind: keyof typeof NEAREST, s: Station): Promise<Pho
   return null;
 }
 
+/** Wikidata types of a station: railway station, railway stop, metro station, tram stop, station */
+const STATION_TYPES = ['Q55488', 'Q55678', 'Q928830', 'Q2175765', 'Q1793804'];
+
+async function commonsFile(file: string): Promise<Photo | null> {
+  const q = new URLSearchParams({
+    action: 'query', format: 'json', origin: '*', titles: 'File:' + file,
+    prop: 'imageinfo', iiprop: 'url|mime|size|extmetadata', iiurlwidth: '960', iiextmetadatafilter: 'Artist|LicenseShortName',
+  });
+  const r = await get(`${COMMONS}?${q}`);
+  if (!r.ok) return null;
+  const page = Object.values(((await r.json()).query?.pages ?? {}) as Record<string, CommonsPage>)[0];
+  return page ? toPhoto(page) : null;
+}
+
+/** the station's own picture on Wikidata (the item within 400 m, named like the station if there are several) */
+async function wikidataStation(s: Station): Promise<Photo | null> {
+  const sparql = `SELECT ?item ?label ?img ?dist WHERE {
+    SERVICE wikibase:around { ?item wdt:P625 ?loc . bd:serviceParam wikibase:center "Point(${s.lon} ${s.lat})"^^geo:wktLiteral . bd:serviceParam wikibase:radius "0.4" . bd:serviceParam wikibase:distance ?dist . }
+    ?item wdt:P31 ?t . VALUES ?t { ${STATION_TYPES.map((t) => 'wd:' + t).join(' ')} }
+    ?item wdt:P18 ?img .
+    OPTIONAL { ?item rdfs:label ?label . FILTER(LANG(?label) = "ja") }
+  } ORDER BY ?dist LIMIT 6`;
+  const r = await get(`${WIKIDATA}?format=json&query=${encodeURIComponent(sparql)}`, { headers: { Accept: 'application/sparql-results+json' } }, 15000);
+  if (!r.ok) return null;
+  const rows = ((await r.json()).results?.bindings ?? []) as { img: { value: string }; label?: { value: string } }[];
+  rows.sort((a, b) => Number(!(a.label?.value ?? '').includes(s.ja)) - Number(!(b.label?.value ?? '').includes(s.ja)));
+  for (const row of rows) {
+    const file = decodeURIComponent(row.img.value.split('/Special:FilePath/')[1] ?? '');
+    if (!file || !/\.jpe?g$/i.test(file)) continue;
+    const ph = await commonsFile(file);
+    if (ph) return ph;
+  }
+  return null;
+}
+
+/** Commons files titled with the station's name: photos of the building and platforms first, name boards and ticket machines last */
+async function commonsStation(s: Station): Promise<Photo | null> {
+  const q = new URLSearchParams({
+    action: 'query', format: 'json', origin: '*', generator: 'search', gsrsearch: `intitle:"${s.ja}駅"`, gsrnamespace: '6', gsrlimit: '20',
+    prop: 'imageinfo|coordinates', iiprop: 'url|mime|size|extmetadata', iiurlwidth: '960', iiextmetadatafilter: 'Artist|LicenseShortName',
+  });
+  const r = await get(`${COMMONS}?${q}`);
+  if (!r.ok) return null;
+  const pages = Object.values(((await r.json()).query?.pages ?? {}) as Record<string, CommonsPage>);
+  const score = (p: CommonsPage): number => {
+    const ii = p.imageinfo?.[0];
+    if (!ii || ii.mime !== 'image/jpeg' || ii.width < 500 || ii.height < 350) return -99;
+    const c = p.coordinates?.[0];
+    // a station of the same name elsewhere
+    if (c && havKm(s.lat, s.lon, c.lat, c.lon) > 2) return -99;
+    let n = c ? 2 : 0;
+    if (/駅舎|外観|駅前|入口|出入口|building|entrance/i.test(p.title)) n += 2;
+    if (/駅名標|名標|券売機|案内|時刻|路線|運賃|map|logo|sign/i.test(p.title)) n -= 3;
+    return n;
+  };
+  const best = pages.map((p) => ({ p, n: score(p) })).filter((x) => x.n > -99).sort((a, b) => b.n - a.n || a.p.title.localeCompare(b.p.title))[0];
+  return best ? toPhoto(best.p) : null;
+}
+
+const stationPhotos = new Map<number, Promise<Photo | null>>();
+/** a picture of the station itself, for the end of a hunt (the station is no secret by then). null if none is found. */
+export function stationPhoto(s: Station): Promise<Photo | null> {
+  let p = stationPhotos.get(s.id);
+  if (!p) {
+    p = (async () => {
+      try { return (await wikidataStation(s)) ?? (await commonsStation(s)); } catch { return null; }
+    })();
+    stationPhotos.set(s.id, p);
+  }
+  return p;
+}
+
 /** look up the photo the hider sends. The same game, kind and station always give the same photo. */
 export async function fetchPhoto(kind: PhotoKind, s: Station, seedKey: string): Promise<Photo | null> {
   const rng = new Rng(hashSeed(`${seedKey}:photo:${kind}:${s.id}`));
