@@ -36,8 +36,8 @@ const gotIt = async (P) => { for (let i = 0; i < 6 && await P.locator('.overlay'
   await B.waitForTimeout(2000); await C.waitForTimeout(1000);
   await gotIt(B); await gotIt(C);
   // notes: Ben writes, Cat sees, Cat edits, Ben sees, Ben deletes
-  const place = async (P, fx, fy) => { await P.locator('.note-btn:not(.tut-btn):not(.act-btn):not(.set-btn)').click(); const bx = await P.locator('.map').boundingBox(); await P.mouse.click(bx.width * fx, bx.height * fy); await P.locator('.note-card').waitFor(); };
-  const tapB = async (fx, fy) => { await B.locator('.note-btn:not(.tut-btn):not(.act-btn):not(.set-btn)').click(); const bx = await B.locator('.map').boundingBox(); await B.touchscreen.tap(bx.width * fx, bx.height * fy); await B.locator('.note-card').waitFor(); };
+  const place = async (P, fx, fy) => { await P.locator('.note-btn:not(.tut-btn):not(.act-btn):not(.set-btn):not(.ping-btn)').click(); const bx = await P.locator('.map').boundingBox(); await P.mouse.click(bx.width * fx, bx.height * fy); await P.locator('.note-card').waitFor(); };
+  const tapB = async (fx, fy) => { await B.locator('.note-btn:not(.tut-btn):not(.act-btn):not(.set-btn):not(.ping-btn)').click(); const bx = await B.locator('.map').boundingBox(); await B.touchscreen.tap(bx.width * fx, bx.height * fy); await B.locator('.note-card').waitFor(); };
   await tapB(0.6, 0.45);
   await B.locator('#nt-x').fill('Ben: try the coast');
   await B.getByRole('button', { name: 'Save note' }).click();

@@ -37,7 +37,17 @@ interface Props {
   youColor?: string;
   /** the hider's colour: the ring around their hiding spot */
   spotColor?: string;
+  /** group play: teammates' pings, and the stations teammates have picked */
+  pings?: TeamPing[];
+  teamSel?: TeamSel[];
 }
+
+/** how long a ping stays on the map */
+export const PING_MS = 6000;
+export interface TeamPing { id: string; key: string; lat: number; lon: number; color: string; name: string }
+export interface TeamSel { by: string; station: number; color: string; name: string }
+
+const esc = (t: string) => t.replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' })[c]!);
 
 export interface MapNote { id: string; lat: number; lon: number; text: string; at: number; by?: string; deleted?: boolean }
 
@@ -370,6 +380,44 @@ function MapInner(p: Props & { theme: 'light' | 'dark' }) {
     });
   }, [p.notes]);
   useEffect(() => () => { for (const mk of markers.current) mk.remove(); }, []);
+
+  // group play: pings (animated, they fade on their own) and teammates' picked stations
+  const pingMk = useRef(new Map<string, maplibregl.Marker>());
+  useEffect(() => {
+    const m = map.current;
+    if (!m) return;
+    const want = new Map((p.pings ?? []).map((x) => [x.id, x]));
+    for (const [id, mk] of pingMk.current) if (!want.has(id)) { mk.remove(); pingMk.current.delete(id); }
+    for (const [id, x] of want) {
+      if (pingMk.current.has(id)) continue;
+      const d = document.createElement('div');
+      d.className = 'ping';
+      d.style.setProperty('--pc', x.color);
+      d.style.setProperty('--pms', PING_MS + 'ms');
+      d.innerHTML = `<i class="ping-wave"></i><i class="ping-wave w2"></i><i class="ping-dot"></i><span class="ping-name">${esc(x.name)}</span>`;
+      pingMk.current.set(id, new maplibregl.Marker({ element: d }).setLngLat([x.lon, x.lat]).addTo(m));
+      d.setAttribute('role', 'img');
+      d.setAttribute('aria-label', `${x.name} pinged here`);  // after the marker sets its own label
+    }
+  }, [p.pings]);
+  const selMk = useRef<maplibregl.Marker[]>([]);
+  useEffect(() => {
+    const m = map.current;
+    if (!m) return;
+    for (const mk of selMk.current) mk.remove();
+    selMk.current = (p.teamSel ?? []).map((x) => {
+      const s = latest.current.data.stations[x.station];
+      const d = document.createElement('div');
+      d.className = 'team-sel';
+      d.style.setProperty('--pc', x.color);
+      d.innerHTML = `<i class="ts-ring"></i><span class="ts-name">${esc(x.name)}</span>`;
+      const mk = new maplibregl.Marker({ element: d }).setLngLat([s.lon, s.lat]).addTo(m);
+      d.setAttribute('role', 'img');
+      d.setAttribute('aria-label', `${x.name} picked ${s?.en ?? 'a station'}`);
+      return mk;
+    });
+  }, [p.teamSel]);
+  useEffect(() => () => { for (const mk of pingMk.current.values()) mk.remove(); for (const mk of selMk.current) mk.remove(); }, []);
 
   useEffect(() => {
     const c = map.current?.getCanvas();

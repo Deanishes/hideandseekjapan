@@ -10,7 +10,7 @@ const OUT = __dirname + '/shots/';
     await P.getByRole('button', { name: /Today’s Game|Resume/ }).click();
     await P.locator('.hud').waitFor(); await P.waitForTimeout(2500);
     for (let i = 0; i < 6 && await P.locator('.overlay').count(); i++) { const x = P.getByRole('button', { name: /Got it|Let.s go|Start/ }).first(); if (await x.count()) await x.click(); await P.waitForTimeout(200); }
-    await P.locator('.note-btn:not(.tut-btn):not(.act-btn):not(.set-btn)').click();
+    await P.locator('.note-btn:not(.tut-btn):not(.act-btn):not(.set-btn):not(.ping-btn)').click();
     await P.screenshot({ path: OUT + `note-placing-${name}.png` });
     const box = await P.locator('.map').boundingBox();
     const at = { x: box.width * 0.62, y: box.height * 0.33 };
@@ -29,7 +29,7 @@ const OUT = __dirname + '/shots/';
     await P.getByRole('button', { name: 'Delete' }).click(); await P.waitForTimeout(300);
     console.log(name, 'pins after delete', await P.locator('.note-pin').count());
     // empty note is dropped on close
-    await P.locator('.note-btn:not(.tut-btn):not(.act-btn):not(.set-btn)').click();
+    await P.locator('.note-btn:not(.tut-btn):not(.act-btn):not(.set-btn):not(.ping-btn)').click();
     if (touch) await P.touchscreen.tap(at.x, at.y); else await P.mouse.click(at.x, at.y);
     await P.locator('.note-card').waitFor(); await P.keyboard.press('Escape'); await P.waitForTimeout(300);
     console.log(name, 'pins after empty+escape', await P.locator('.note-pin').count());

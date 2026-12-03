@@ -18,6 +18,7 @@ import { SoundToggle, playArrive } from './sound';
 import { useTutorial } from './Tutorial';
 import { myColor } from './Colors';
 import { useSettings, type PlayersPanel } from './Settings';
+import type { TeamPing, TeamSel } from './MapView';
 import Countdown from './Countdown';
 import MapView, { type Circle, type Preview, type RideAnim } from './MapView';
 import { useMapNotes, type NoteShare } from './Notes';
@@ -46,6 +47,13 @@ export interface Remote {
   players?: PlayersPanel;
   /** group play: map notes shared with the other seekers */
   notes?: NoteShare;
+  /** group play: pings on the map, and the station each teammate has picked */
+  team?: {
+    pings: TeamPing[];
+    sels: TeamSel[];
+    ping: (lat: number, lon: number) => void;
+    select: (station: number | null) => void;
+  };
   /** the colour this player chose for their dot */
   color?: string;
 }
@@ -446,6 +454,20 @@ export default function Game({ engine: E, initial, slot, onExit, onNewPractice, 
   const mapPreview = pv;
   const notes = useMapNotes(E, g.seedKey, remote?.notes);
   const settings = useSettings(remote?.players);
+  // group play: the next tap on the map pings the team; the station you pick shows on their maps
+  const team = remote?.team;
+  const [pinging, setPinging] = useState(false);
+  const lastPing = useRef(0);
+  useEffect(() => { team?.select(dest ?? null); }, [dest]);  // eslint-disable-line react-hooks/exhaustive-deps
+  const pingProps = team && pinging ? {
+    placing: true,
+    onPlace: (lat: number, lon: number) => {
+      setPinging(false);
+      if (Date.now() - lastPing.current < 1500) return;  // one ping at a time
+      lastPing.current = Date.now();
+      team.ping(lat, lon);
+    },
+  } : {};
   const activity = useActivity('Activity', `${g.log.filter((l) => l.t === 'ask').length} questions · ${g.log.filter((l) => l.t === 'ride').length} rides · ${fmtTime(g.time)}`, () => (
     <>
       <div className="row act-tools">
@@ -467,9 +489,11 @@ export default function Game({ engine: E, initial, slot, onExit, onNewPractice, 
       <MapView
         youColor={youColor}
         data={E.data} candidates={candSet} here={g.here} selected={dest} reveal={ended ? g.hide : null}
-        route={journey?.path ?? null} circles={circles} onSelect={select} focus={focus} preview={mapPreview} anim={anim} {...notes.mapProps}
+        route={journey?.path ?? null} circles={circles} onSelect={select} focus={focus} preview={mapPreview} anim={anim} {...notes.mapProps} {...pingProps}
+        pings={team?.pings} teamSel={team?.sels}
       />
       {notes.ui}
+      {pinging && <div className="note-hint" role="status">Tap the map to ping your team</div>}
 
       <header className="hud glass">
         <button className="iconbtn" onClick={onExit} aria-label="Back to start"><Icon name="back" /></button>
@@ -501,6 +525,11 @@ export default function Game({ engine: E, initial, slot, onExit, onNewPractice, 
         <span><i style={{ background: youColor, boxShadow: '0 0 0 2px var(--ink)' }} />You</span>
       </div>
         {notes.button}
+        {team && (
+          <button className={'note-btn ping-btn glass' + (pinging ? ' on' : '')} aria-label="Ping" aria-pressed={pinging} onClick={() => setPinging(!pinging)} title="Drop a ping on the map for your team">
+            <Icon name="ping" size={18} /><span className="lbl">Ping</span>
+          </button>
+        )}
         {tut.button}
         {activity.button}
         {settings.button}

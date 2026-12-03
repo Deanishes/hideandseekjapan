@@ -74,6 +74,10 @@ export type Act =
   | { id: string; from: string; type: 'emote'; text: string; emo?: string }
   /** the host asks the device that writes the room (the hider) to remove a player */
   | { id: string; from: string; type: 'kick'; target: string }
+  /** group play: a seeker pings a spot on the map for the team (key: the round's seed key) */
+  | { id: string; from: string; type: 'ping'; key: string; lat: number; lon: number }
+  /** group play: the station a seeker has picked (or null), shown on the teammates' maps */
+  | { id: string; from: string; type: 'sel'; key: string; station: number | null }
   /** group play: a seeker's map notes for the team (the hider's device ignores them) */
   | { id: string; from: string; type: 'notes'; key: string; notes: { id: string; lat: number; lon: number; text: string; at: number; by?: string; deleted?: boolean }[] };
 

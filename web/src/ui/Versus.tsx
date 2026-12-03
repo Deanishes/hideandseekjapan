@@ -19,6 +19,7 @@ import { clearRoomNotes, useMapNotes } from './Notes';
 import { useCardPops } from './CardPop';
 import { SoundToggle, playArrive, playEmote } from './sound';
 import { useSettings, type PlayersPanel } from './Settings';
+import { PING_MS, type TeamPing } from './MapView';
 import { useTutorial } from './Tutorial';
 import Countdown from './Countdown';
 import { ColorPicker, Dot, colorOf, freeColor } from './Colors';
@@ -88,6 +89,9 @@ export default function Versus({ engine: E, onExit, initialCode }: { engine: Eng
   const [hostMode, setHostMode] = useState<MatchMode>('duel');
   /** my vote on the team's current proposal (resent until the hider has it) */
   const [vote, setVote] = useState<{ pid: string; yes: boolean } | null>(null);
+  /** group play: teammates' pings (each fades after PING_MS) and the station each teammate has picked */
+  const [teamPings, setTeamPings] = useState<TeamPing[]>([]);
+  const [teamSels, setTeamSels] = useState<Record<string, { key: string; station: number | null }>>({});
   /** the latest map notes another seeker sent this round */
   const [teamNotes, setTeamNotes] = useState<{ key: string; notes: MapNote[]; n: number } | null>(null);
   /** when this device first saw each proposal, for its countdown */
@@ -242,7 +246,7 @@ export default function Versus({ engine: E, onExit, initialCode }: { engine: Eng
 
   // multiplayer: notes belong to one round; once it is over they are wiped on every device
   useEffect(() => {
-    if (code && match && match.phase !== 'seek') { clearRoomNotes(code); setTeamNotes(null); }
+    if (code && match && match.phase !== 'seek') { clearRoomNotes(code); setTeamNotes(null); setTeamPings([]); setTeamSels({}); }
   }, [code, match?.phase, match?.round]);  // eslint-disable-line react-hooks/exhaustive-deps
 
   // multiplayer: the next round starts on its own for the next hider after a short countdown
@@ -308,6 +312,15 @@ export default function Versus({ engine: E, onExit, initialCode }: { engine: Eng
       // only seekers keep the team's notes; the hider's device never shows them
       if (m.players[m.hider]?.id === self.id || m.phase !== 'seek') return;
       setTeamNotes((t) => ({ key: a.key, notes: a.notes, n: (t?.n ?? 0) + 1 }));
+      return;
+    }
+    if (a.type === 'ping' || a.type === 'sel') {
+      // seekers only, like notes
+      if (m.players[m.hider]?.id === self.id || m.phase !== 'seek') return;
+      const p = m.players.find((x) => x.id === a.from);
+      if (!p) return;
+      if (a.type === 'ping') addPing({ id: a.id, key: a.key, lat: a.lat, lon: a.lon, color: colorOf(p.color), name: p.name });
+      else setTeamSels((t) => ({ ...t, [a.from]: { key: a.key, station: a.station } }));
       return;
     }
     if (a.type === 'emote') {
@@ -389,6 +402,12 @@ export default function Versus({ engine: E, onExit, initialCode }: { engine: Eng
     setRoomParam(null);
     onExit();
   };
+
+  /** a ping on the map, gone after PING_MS */
+  function addPing(p: TeamPing) {
+    setTeamPings((l) => [...l.filter((x) => x.id !== p.id), p].slice(-12));
+    setTimeout(() => setTeamPings((l) => l.filter((x) => x.id !== p.id)), PING_MS);
+  }
 
   /** the hider's emote bar: an animation and a sound on the seekers' screens */
   const emoteHider = (emo: string) => {
@@ -544,6 +563,18 @@ export default function Versus({ engine: E, onExit, initialCode }: { engine: Eng
               by: self.name.trim() || 'A seeker',
               incoming: teamNotes && teamNotes.key === match.game.seedKey ? { notes: teamNotes.notes, n: teamNotes.n } : null,
               send: (notes) => room.current?.sendAct({ id: uid(), from: self.id, type: 'notes', key: match.game!.seedKey, notes }),
+            } : undefined,
+            team: isGroup(match) && seekersOf(match).length > 1 ? {
+              pings: teamPings.filter((p) => p.key === match.game!.seedKey),
+              sels: Object.entries(teamSels)
+                .filter(([by, s]) => by !== self.id && s.key === match.game!.seedKey && s.station != null && seekersOf(match).some((i) => match.players[i].id === by))
+                .map(([by, s]) => { const p = match.players.find((x) => x.id === by)!; return { by, station: s.station!, color: colorOf(p.color), name: p.name }; }),
+              ping: (lat, lon) => {
+                const a = { id: uid(), from: self.id, type: 'ping' as const, key: match.game!.seedKey, lat, lon };
+                room.current?.sendAct(a);
+                addPing({ id: a.id, key: a.key, lat, lon, color: colorOf(self.color), name: 'You' });
+              },
+              select: (station) => room.current?.sendAct({ id: uid(), from: self.id, type: 'sel', key: match.game!.seedKey, station }),
             } : undefined,
           }}
         />
