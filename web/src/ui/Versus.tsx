@@ -781,7 +781,7 @@ function HiderPick({ e, match, onPick, onExit, status }: { e: Engine; match: Mat
     return base.slice(0, 20);
   }, [query, reach, S, tree]);
   return (
-    <div className="game">
+    <div className="game" style={{ '--you': colorOf(match.players[match.hider]?.color) } as React.CSSProperties}>
       <MapView youColor={colorOf(match.players[match.hider]?.color)} data={e.data} candidates={reachSet} here={match.start} selected={sel} reveal={null} route={journey?.path ?? null} circles={[]} onSelect={(id) => reachSet.has(id) && setSel(id)} focus={focus} preview={null} />
       <header className="hud glass">
         <button className="iconbtn" onClick={onExit} aria-label="Leave room"><Icon name="back" /></button>

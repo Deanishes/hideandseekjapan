@@ -14,6 +14,7 @@ const BASE = 'http://localhost:4173/?broker=ws://localhost:8883';
   await A.locator('#nm').fill('Ann');
   await A.getByRole('button', { name: 'Create room' }).click();
   await A.getByRole('heading', { name: /Waiting\s*Lobby/ }).waitFor({ timeout: 20000 });
+  await A.getByRole('radio', { name: 'Coral' }).click();  // the host hides in coral: her picked station shows in coral
   const code = new URL(A.url()).searchParams.get('room');
   console.log('room', code);
   await A.screenshot({ path: OUT + 'vs-lobby.png' });
@@ -86,6 +87,10 @@ const BASE = 'http://localhost:4173/?broker=ws://localhost:8883';
   await B.getByRole('tab', { name: 'Ride' }).click();
   await B.locator('.search').fill(st);
   await B.locator('.tile.dest').first().click();
+  // picked station, route and tile in Ben's sky blue (wide, so the card does not cover the station)
+  await B.waitForTimeout(1200); await B.screenshot({ path: OUT + 'vs-ride-sel.png' });
+  await B.setViewportSize({ width: 1280, height: 820 }); await B.waitForTimeout(1500); await B.screenshot({ path: OUT + 'vs-ride-sel-wide.png' });
+  await B.setViewportSize({ width: 390, height: 844 }); await B.waitForTimeout(500);
   await B.getByRole('button', { name: /^Ride ·/ }).click();
   await B.getByText('hid for').waitFor({ timeout: 20000 });
   await A.getByText('hid for').waitFor({ timeout: 20000 });

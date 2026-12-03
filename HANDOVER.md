@@ -82,7 +82,7 @@ Chromium and Playwright are preinstalled in Claude Code cloud sessions (`require
   - `ui/Home.tsx`: the ticket home page, with Info and Feedback dialogs.
   - `ui/Game.tsx`: the seeker screen, used for solo play and multiplayer seeking.
   - `ui/Versus.tsx`: multiplayer setup, lobby, hider pick, the hider's live view (`HiderView`) and scores.
-  - `ui/MapView.tsx`: MapLibre. `youColor` and `spotColor` are the player colours.
+  - `ui/MapView.tsx`: MapLibre. `youColor` and `spotColor` are the player colours. `youColor` paints your marker, the station you picked (`st-sel` and its glow `st-sel-glow`), the route to it and the riding train. The game screens also set `--you` in CSS, so the picked destination tile's top bar takes your colour.
   - `ui/Notes.tsx`: map notes, shared between group seekers and wiped at round end.
   - `ui/Activity.tsx`: the Activity button under Tutorial on the map (seeker and hider), opening a scrollable pop-up with the log, large photos, Give up / emotes / sound.
   - `ui/Tutorial.tsx`: the how-to-play cards above the dock. "Hide tutorial" is stored in localStorage; the Tutorial button under Note replays them.

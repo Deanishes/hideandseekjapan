@@ -459,7 +459,7 @@ export default function Game({ engine: E, initial, slot, onExit, onNewPractice, 
   ));
 
   return (
-    <div className={'game' + (g.endgame && !ended ? ' endgame' : '')}>
+    <div className={'game' + (g.endgame && !ended ? ' endgame' : '')} style={{ '--you': youColor } as React.CSSProperties}>
       <MapView
         youColor={youColor}
         data={E.data} candidates={candSet} here={g.here} selected={dest} reveal={ended ? g.hide : null}

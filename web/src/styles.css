@@ -618,3 +618,6 @@ details.howto[open] summary { border-bottom: 1px solid var(--hairline); }
 @media (max-width: 520px) { .brand-logo img { height: 34px; } .brand-logo span { font-size: 15px; } }
 .btn.join-btn { margin-top: 10px; width: 100%; background: transparent; color: var(--paper, #fff); border: 1px solid rgba(255,255,255,0.55); }
 .btn.join-btn:hover { border-color: var(--hl); color: var(--hl); }
+
+/* the picked destination tile carries the player's colour (set as --you on the game screen) */
+.tile.dest[aria-pressed='true'] { box-shadow: inset 0 3px 0 var(--you, var(--hl)); }

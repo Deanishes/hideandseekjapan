@@ -184,9 +184,14 @@ export default function MapView(p: Props) {
           'circle-stroke-width': ['interpolate', ['linear'], ['zoom'], 4, ['case', ['==', ['get', 'p'], 1], 0.8, 0], 9, ['case', ['==', ['get', 'p'], 1], 1.2, 1]],
         },
       });
+      // the station you picked to go to, in your colour (a soft glow, then a filled ring)
+      m.addLayer({
+        id: 'st-sel-glow', type: 'circle', source: 'st', filter: ['==', ['get', 's'], 1],
+        paint: { 'circle-radius': 18, 'circle-color': '#e4f222', 'circle-opacity': 0.35, 'circle-blur': 0.35 },
+      });
       m.addLayer({
         id: 'st-sel', type: 'circle', source: 'st', filter: ['==', ['get', 's'], 1],
-        paint: { 'circle-radius': 11, 'circle-color': 'rgba(0,0,0,0)', 'circle-stroke-color': '#0c0a08', 'circle-stroke-width': 3 },
+        paint: { 'circle-radius': 10, 'circle-color': '#e4f222', 'circle-stroke-color': '#0c0a08', 'circle-stroke-width': 3 },
       });
       m.addLayer({
         id: 'st-here', type: 'circle', source: 'st', filter: ['==', ['get', 'h'], 1],
@@ -215,11 +220,11 @@ export default function MapView(p: Props) {
         },
         paint: { 'text-color': '#0c0a08', 'text-halo-color': ['case', ['==', ['get', 'mine'], 1], '#e4f222', '#ffffff'], 'text-halo-width': 2.2 },
       });
-      m.moveLayer('anim-casing', 'st-sel');
-      m.moveLayer('anim-line', 'st-sel');
+      m.moveLayer('anim-casing', 'st-sel-glow');
+      m.moveLayer('anim-line', 'st-sel-glow');
       // route above the station dots, below the selection / you-are-here markers
-      m.moveLayer('route-casing', 'st-sel');
-      m.moveLayer('route', 'st-sel');
+      m.moveLayer('route-casing', 'st-sel-glow');
+      m.moveLayer('route', 'st-sel-glow');
       const pick = (e: maplibregl.MapMouseEvent) => {
         const L = latest.current;
         if (L.placing && L.onPlace) { L.onPlace(e.lngLat.lat, e.lngLat.lng); return; }
@@ -253,6 +258,11 @@ export default function MapView(p: Props) {
     if (!m) return;
     const you = latest.current.youColor ?? '#e4f222', spot = latest.current.spotColor ?? '#e4f222';
     if (m.getLayer('st-here')) m.setPaintProperty('st-here', 'circle-color', you);
+    if (m.getLayer('st-sel')) m.setPaintProperty('st-sel', 'circle-color', you);
+    if (m.getLayer('st-sel-glow')) m.setPaintProperty('st-sel-glow', 'circle-color', you);
+    // the route to the picked station and the train riding it, in your colour too
+    if (m.getLayer('route-casing')) m.setPaintProperty('route-casing', 'line-color', you);
+    if (m.getLayer('anim-casing')) m.setPaintProperty('anim-casing', 'line-color', you);
     if (m.getLayer('anim-train')) m.setPaintProperty('anim-train', 'circle-stroke-color', you);
     if (m.getLayer('st-reveal')) m.setPaintProperty('st-reveal', 'circle-stroke-color', spot);
   }
