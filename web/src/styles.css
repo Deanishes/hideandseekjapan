@@ -740,3 +740,9 @@ details.howto[open] summary { border-bottom: 1px solid var(--hairline); }
 .medal-scale li .medal-dot { margin-bottom: 2px; }
 .medal-scale li.on { border-color: var(--ink); box-shadow: inset 0 3px 0 var(--hl); }
 .t-stub .medal.sm { justify-self: center; align-self: center; width: auto; margin: 0; }
+/* the logo is black; dark mode turns it white (with black lettering) */
+[data-theme='dark'] .brand-logo img { filter: invert(1); }
+/* pop-ups set their own text colour: the multiplayer waiting screens around them use light text */
+.modal.activity { color: var(--ink); }
+.handoff .modal.activity .btn.ghost { border-color: var(--line-strong); color: var(--ink); }
+.handoff .modal.activity .btn.ghost:hover { background: var(--bone); }
