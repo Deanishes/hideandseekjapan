@@ -71,11 +71,6 @@ function Footer() {
   return (
     <footer className="footer hx-foot">
       <p>Inspired by the Hide and Seek JetLag the Game format. Travel times are modelled for game enjoyment on best-available Japan trains, not timetabled to avoid outside peak times.</p>
-      <p className="src">
-        Sources: Rail lines, stations, passenger counts, municipal boundaries and airports: 国土数値情報 (MLIT National Land Numerical Information), CC BY 4.0, processed.
-        Elevation: 国土地理院 (GSI) elevation tiles. Base map: OpenFreeMap © OpenMapTiles, data © OpenStreetMap contributors. Photos: Wikimedia Commons contributors.
-        Station names romanised automatically and may contain mistakes. 1v1 rooms are relayed through public MQTT brokers (EMQX, HiveMQ, Eclipse Mosquitto, shiftr.io).
-      </p>
     </footer>
   );
 }
@@ -117,9 +112,9 @@ function Info({ open, onClose, n }: { open: boolean; onClose: () => void; n: str
           <button className="btn sm ghost icon-only" onClick={onClose} aria-label="Close"><Icon name="close" size={18} /></button>
         </header>
         <section>
-          <p className="lead">A hide-and-seek game across the Japanese rail network. Someone hides at one of {n} stations; you start at Tokyo, ask questions, take pictures and ride trains to narrow it down, and win by reaching their station in as little game time as you can.</p>
-          <p>Made by Dean from Australia, after more than a decade of travelling around Japan by train. The game is inspired by the Hide and Seek format of <Ext href="https://www.youtube.com/@jetlagthegame">Jet Lag: The Game</Ext>, adapted for one player against the clock, or two friends online.</p>
-          <p>Built with <Ext href="https://claude.com/claude-code">Claude Code</Ext> and general design frameworks.</p>
+          <p className="lead">A hide-and-seek game across the Japanese rail network. It&rsquo;s simple: someone hides at one of {n} stations; you start at Tokyo, ask questions and ride trains to narrow it down, and win by reaching their station in as little game time as you can.</p>
+          <p>This web game was created with love, from over a decade of travelling around Japan by train, car and boat. The game is inspired by the Hide and Seek format of <Ext href="https://www.youtube.com/@jetlagthegame">Jet Lag: The Game</Ext>, adapted for one player against the clock, or multiple friends online.</p>
+          <p>Built with <Ext href="https://claude.com/claude-code">Claude Code</Ext>, JTG wikipedia, and general design frameworks.</p>
           <div className="social">
             <a className="btn sm ghost" href="https://www.instagram.com/deancookcreative/" target="_blank" rel="noopener noreferrer"><Icon name="instagram" size={16} />Instagram · deancookcreative</a>
             <a className="btn sm ghost" href="https://x.com/Deanishes" target="_blank" rel="noopener noreferrer"><Icon name="external" size={16} />Twitter · @Deanishes</a>
@@ -127,12 +122,12 @@ function Info({ open, onClose, n }: { open: boolean; onClose: () => void; n: str
         </section>
         <section>
           <h3>Sources</h3>
-          <ul className="sources">
+          <ol className="sources">
             {SOURCES.map(([t, d, u]) => (
-              <li key={u}><a href={u} target="_blank" rel="noopener noreferrer"><span className="t">{t}</span><Icon name="external" size={14} /></a><span className="d">{d}</span></li>
+              <li key={u}><a href={u} target="_blank" rel="noopener noreferrer">{t}</a>. {d}</li>
             ))}
-          </ul>
-          <p className="small muted">Station names are romanised automatically and may contain mistakes. Travel times are modelled for game enjoyment, not taken from timetables.</p>
+          </ol>
+          <p className="cite-note">Station names are romanised automatically and may contain mistakes. Travel times are modelled for game enjoyment on best-available Japan trains, not taken from timetables.</p>
         </section>
       </div>
     </dialog>

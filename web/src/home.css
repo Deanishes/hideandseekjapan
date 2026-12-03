@@ -109,8 +109,8 @@
 }
 
 /* ---------- footer */
-.hx-foot p { margin: 0; max-width: 90ch; }
-.hx-foot .src { margin-top: 8px; font-size: 11.5px; line-height: 1.55; color: var(--ash); }
+.hx-foot { text-align: center; }
+.hx-foot p { margin: 0 auto; max-width: 72ch; }
 
 /* ---------- info dialog */
 .hx-info { width: min(680px, calc(100vw - 32px)); max-height: calc(100dvh - 48px); padding: 0; border: 1px solid var(--ink); border-radius: var(--r-card); background: var(--paper); color: var(--ink); }
@@ -127,11 +127,10 @@
 .hx-info .social { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 4px; }
 .hx-info .social .btn { text-decoration: none; }
 .hx-info .icon-only { width: 36px; padding: 0; justify-content: center; flex: none; }
-.sources { list-style: none; margin: 0 0 14px; padding: 0; }
-.sources li { display: grid; gap: 2px; padding: 10px 0; border-bottom: 1px dashed var(--smoke); }
-.sources li a { display: inline-flex; align-items: center; gap: 6px; justify-self: start; }
-.sources li a svg { color: var(--ash); flex: none; }
-.sources .d { font-size: 13px; color: var(--ash); }
+.sources { margin: 4px 0 10px; padding-left: 1.6em; font-size: 12px; line-height: 1.5; color: var(--ash); }
+.sources li { padding: 1px 0; }
+.sources li::marker { font-variant-numeric: tabular-nums; }
+.hx-info .sources a { color: #3b3a39; text-decoration-thickness: 2px; text-underline-offset: 2px; }
+.hx-info .cite-note { font-size: 12px; color: var(--ash); margin: 0; }
 @media (max-width: 520px) { .hx-info .in { padding: 20px; } .hx-info h2 { font-size: 24px; } }
 .hx-info .icon-only svg { width: 18px; height: 18px; }
-.hx-foot .src { max-width: 120ch; }
