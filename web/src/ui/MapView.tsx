@@ -1,4 +1,5 @@
 import { useEffect, useRef } from 'react';
+import { useTheme } from '../theme';
 import maplibregl, { type GeoJSONSource, type Map as MLMap } from 'maplibre-gl';
 import 'maplibre-gl/dist/maplibre-gl.css';
 import type { GameData } from '../engine/data';
@@ -60,7 +61,13 @@ export interface Preview {
   labels?: { lat: number; lon: number; text: string; mine?: boolean }[];
 }
 
-const STYLE = 'https://tiles.openfreemap.org/styles/positron';
+const STYLE = { light: 'https://tiles.openfreemap.org/styles/positron', dark: 'https://tiles.openfreemap.org/styles/dark' };
+
+/** map colours for each theme: ink for possible stations and outlines, paper for halos, greys for ruled-out stations */
+const PAL = {
+  light: { ink: '#0c0a08', paper: '#ffffff', ash: '#6d6c6b', g1: '#8d8c8a', g2: '#a3a2a0', g3: '#b8b7b5', g4: '#c4c3c1' },
+  dark: { ink: '#f2f0ec', paper: '#121110', ash: '#a09f9c', g1: '#8a8986', g2: '#5c5b58', g3: '#4c4b48', g4: '#42413e' },
+};
 
 /** keep the subject clear of the top HUD and the bottom dock */
 function viewPadding() {
@@ -80,7 +87,14 @@ function circlePoly(c: Circle) {
   return { type: 'Feature' as const, properties: { inside: c.inside ? 1 : 0 }, geometry: { type: 'LineString' as const, coordinates: pts } };
 }
 
+/** the map is rebuilt in the new colours when the player switches light / dark mode */
 export default function MapView(p: Props) {
+  const theme = useTheme();
+  return <MapInner key={theme} theme={theme} {...p} />;
+}
+
+function MapInner(p: Props & { theme: 'light' | 'dark' }) {
+  const C = PAL[p.theme];
   const el = useRef<HTMLDivElement>(null);
   const map = useRef<MLMap | null>(null);
   const ready = useRef(false);
@@ -128,7 +142,7 @@ export default function MapView(p: Props) {
     if (!el.current) return;
     const m = new maplibregl.Map({
       container: el.current,
-      style: STYLE,
+      style: STYLE[p.theme],
       bounds: [[128.6, 30.8], [146.2, 45.6]],
       fitBoundsOptions: { padding: viewPadding() },
       attributionControl: { compact: true, customAttribution: 'Rail & stations: MLIT 国土数値情報 (CC BY 4.0)' },
@@ -139,48 +153,48 @@ export default function MapView(p: Props) {
     map.current = m;
     m.on('load', () => {
       m.addSource('prefs', { type: 'geojson', data: BASE + 'prefs.geojson' });
-      m.addLayer({ id: 'prefs', type: 'line', source: 'prefs', paint: { 'line-color': '#6d6c6b', 'line-width': 0.8, 'line-dasharray': [3, 2], 'line-opacity': 0.55 } });
+      m.addLayer({ id: 'prefs', type: 'line', source: 'prefs', paint: { 'line-color': C.ash, 'line-width': 0.8, 'line-dasharray': [3, 2], 'line-opacity': 0.55 } });
       m.addLayer({ id: 'pref-hl', type: 'fill', source: 'prefs', filter: prefFilter(), paint: { 'fill-color': '#e4f222', 'fill-opacity': 0.28 } });
-      m.addLayer({ id: 'pref-hl-line', type: 'line', source: 'prefs', filter: prefFilter(), paint: { 'line-color': '#0c0a08', 'line-width': 1.4, 'line-opacity': 0.8 } });
+      m.addLayer({ id: 'pref-hl-line', type: 'line', source: 'prefs', filter: prefFilter(), paint: { 'line-color': C.ink, 'line-width': 1.4, 'line-opacity': 0.8 } });
       m.addSource('rail', { type: 'geojson', data: BASE + 'rail.geojson' });
       m.addLayer({
         id: 'rail', type: 'line', source: 'rail',
         paint: {
-          'line-color': ['match', ['get', 'm'], 'shinkansen', '#0c0a08', 'jr', '#6d6c6b', 'subway', '#a3a2a0', 'tram', '#b8b7b5', 'monorail', '#b8b7b5', '#8d8c8a'],
+          'line-color': ['match', ['get', 'm'], 'shinkansen', C.ink, 'jr', C.ash, 'subway', C.g2, 'tram', C.g3, 'monorail', C.g3, C.g1],
           'line-width': ['interpolate', ['linear'], ['zoom'], 4, ['match', ['get', 'm'], 'shinkansen', 2, 0.6], 10, ['match', ['get', 'm'], 'shinkansen', 4, 2]],
           'line-opacity': ['match', ['get', 'm'], 'shinkansen', 0.75, 0.45],
         },
       });
       m.addSource('circles', { type: 'geojson', data: circlesFC() });
-      m.addLayer({ id: 'circles', type: 'line', source: 'circles', paint: { 'line-color': '#0c0a08', 'line-width': 1.4, 'line-dasharray': [2, 1.5], 'line-opacity': 0.7 } });
+      m.addLayer({ id: 'circles', type: 'line', source: 'circles', paint: { 'line-color': C.ink, 'line-width': 1.4, 'line-dasharray': [2, 1.5], 'line-opacity': 0.7 } });
       m.addSource('preview', { type: 'geojson', data: previewFC() });
-      m.addLayer({ id: 'preview-line', type: 'line', source: 'preview', filter: ['==', ['geometry-type'], 'LineString'], paint: { 'line-color': '#0c0a08', 'line-width': 2.2, 'line-opacity': 0.95 } });
+      m.addLayer({ id: 'preview-line', type: 'line', source: 'preview', filter: ['==', ['geometry-type'], 'LineString'], paint: { 'line-color': C.ink, 'line-width': 2.2, 'line-opacity': 0.95 } });
       m.addLayer({ id: 'preview-glow', type: 'line', source: 'preview', filter: ['==', ['geometry-type'], 'LineString'], paint: { 'line-color': '#e4f222', 'line-width': 7, 'line-opacity': 0.55 } });
-      m.addLayer({ id: 'preview-pt', type: 'circle', source: 'preview', filter: ['all', ['==', ['geometry-type'], 'Point'], ['!', ['has', 'label']]], paint: { 'circle-radius': 7, 'circle-color': 'rgba(0,0,0,0)', 'circle-stroke-color': '#0c0a08', 'circle-stroke-width': 2 } });
+      m.addLayer({ id: 'preview-pt', type: 'circle', source: 'preview', filter: ['all', ['==', ['geometry-type'], 'Point'], ['!', ['has', 'label']]], paint: { 'circle-radius': 7, 'circle-color': 'rgba(0,0,0,0)', 'circle-stroke-color': C.ink, 'circle-stroke-width': 2 } });
       m.moveLayer('preview-glow', 'preview-line');
       m.addLayer({
         id: 'preview-label-dot', type: 'circle', source: 'preview', filter: ['has', 'label'],
-        paint: { 'circle-radius': ['case', ['==', ['get', 'mine'], 1], 6, 4], 'circle-color': ['case', ['==', ['get', 'mine'], 1], '#e4f222', '#ffffff'], 'circle-stroke-color': '#0c0a08', 'circle-stroke-width': 1.6 },
+        paint: { 'circle-radius': ['case', ['==', ['get', 'mine'], 1], 6, 4], 'circle-color': ['case', ['==', ['get', 'mine'], 1], '#e4f222', C.paper], 'circle-stroke-color': C.ink, 'circle-stroke-width': 1.6 },
       });
       m.addSource('anim', { type: 'geojson', data: { type: 'FeatureCollection', features: [] } });
       m.addLayer({ id: 'anim-casing', type: 'line', source: 'anim', filter: ['==', ['geometry-type'], 'LineString'], paint: { 'line-color': '#e4f222', 'line-width': 10 }, layout: { 'line-cap': 'round', 'line-join': 'round' } });
-      m.addLayer({ id: 'anim-line', type: 'line', source: 'anim', filter: ['==', ['geometry-type'], 'LineString'], paint: { 'line-color': '#0c0a08', 'line-width': 4 }, layout: { 'line-cap': 'round', 'line-join': 'round' } });
+      m.addLayer({ id: 'anim-line', type: 'line', source: 'anim', filter: ['==', ['geometry-type'], 'LineString'], paint: { 'line-color': C.ink, 'line-width': 4 }, layout: { 'line-cap': 'round', 'line-join': 'round' } });
       m.addSource('trail', { type: 'geojson', data: trailFC() });
-      m.addLayer({ id: 'trail', type: 'line', source: 'trail', paint: { 'line-color': '#0c0a08', 'line-width': 2, 'line-dasharray': [1, 1.2], 'line-opacity': 0.8 }, layout: { 'line-cap': 'round' } });
+      m.addLayer({ id: 'trail', type: 'line', source: 'trail', paint: { 'line-color': C.ink, 'line-width': 2, 'line-dasharray': [1, 1.2], 'line-opacity': 0.8 }, layout: { 'line-cap': 'round' } });
       m.addSource('route', { type: 'geojson', data: routeFC() });
       m.addLayer({ id: 'route-casing', type: 'line', source: 'route', paint: { 'line-color': '#e4f222', 'line-width': 9 }, layout: { 'line-cap': 'round', 'line-join': 'round' } });
-      m.addLayer({ id: 'route', type: 'line', source: 'route', paint: { 'line-color': '#0c0a08', 'line-width': 3.5 }, layout: { 'line-cap': 'round', 'line-join': 'round' } });
+      m.addLayer({ id: 'route', type: 'line', source: 'route', paint: { 'line-color': C.ink, 'line-width': 3.5 }, layout: { 'line-cap': 'round', 'line-join': 'round' } });
       m.addSource('st', { type: 'geojson', data: stationsFC() });
       m.addLayer({
         id: 'st-out', type: 'circle', source: 'st', filter: ['==', ['get', 'c'], 0],
-        paint: { 'circle-radius': ['interpolate', ['linear'], ['zoom'], 4, 0.6, 9, 2.2, 13, 4], 'circle-color': '#c4c3c1', 'circle-opacity': 0.8 },
+        paint: { 'circle-radius': ['interpolate', ['linear'], ['zoom'], 4, 0.6, 9, 2.2, 13, 4], 'circle-color': C.g4, 'circle-opacity': 0.8 },
       });
       m.addLayer({
         id: 'st-in', type: 'circle', source: 'st', filter: ['==', ['get', 'c'], 1],
         paint: {
           'circle-radius': ['interpolate', ['linear'], ['zoom'], 4, 1.6, 9, 4, 13, 7],
-          'circle-color': ['case', ['==', ['get', 'p'], 1], '#e4f222', ['==', ['get', 'p'], 0], '#8d8c8a', '#0c0a08'],
-          'circle-stroke-color': ['case', ['==', ['get', 'p'], 1], '#0c0a08', '#ffffff'],
+          'circle-color': ['case', ['==', ['get', 'p'], 1], '#e4f222', ['==', ['get', 'p'], 0], C.g1, C.ink],
+          'circle-stroke-color': ['case', ['==', ['get', 'p'], 1], C.ink, C.paper],
           'circle-stroke-width': ['interpolate', ['linear'], ['zoom'], 4, ['case', ['==', ['get', 'p'], 1], 0.8, 0], 9, ['case', ['==', ['get', 'p'], 1], 1.2, 1]],
         },
       });
@@ -191,25 +205,25 @@ export default function MapView(p: Props) {
       });
       m.addLayer({
         id: 'st-sel', type: 'circle', source: 'st', filter: ['==', ['get', 's'], 1],
-        paint: { 'circle-radius': 10, 'circle-color': '#e4f222', 'circle-stroke-color': '#0c0a08', 'circle-stroke-width': 3 },
+        paint: { 'circle-radius': 10, 'circle-color': '#e4f222', 'circle-stroke-color': C.ink, 'circle-stroke-width': 3 },
       });
       m.addLayer({
         id: 'st-here', type: 'circle', source: 'st', filter: ['==', ['get', 'h'], 1],
-        paint: { 'circle-radius': 9, 'circle-color': '#e4f222', 'circle-stroke-color': '#0c0a08', 'circle-stroke-width': 3 },
+        paint: { 'circle-radius': 9, 'circle-color': '#e4f222', 'circle-stroke-color': C.ink, 'circle-stroke-width': 3 },
       });
       m.addLayer({
         id: 'st-reveal', type: 'circle', source: 'st', filter: ['==', ['get', 'r'], 1],
-        paint: { 'circle-radius': 12, 'circle-color': '#0c0a08', 'circle-stroke-color': '#e4f222', 'circle-stroke-width': 5 },
+        paint: { 'circle-radius': 12, 'circle-color': C.ink, 'circle-stroke-color': '#e4f222', 'circle-stroke-width': 5 },
       });
       m.addLayer({
         id: 'st-label', type: 'symbol', source: 'st', minzoom: 9,
         filter: ['any', ['==', ['get', 'c'], 1], ['==', ['get', 'h'], 1], ['==', ['get', 's'], 1]],
         layout: { 'text-field': ['get', 'n'], 'text-size': 11, 'text-offset': [0, 1.1], 'text-anchor': 'top', 'text-font': ['Noto Sans Regular'], 'text-optional': true },
-        paint: { 'text-color': '#0c0a08', 'text-halo-color': '#ffffff', 'text-halo-width': 1.6 },
+        paint: { 'text-color': C.ink, 'text-halo-color': C.paper, 'text-halo-width': 1.6 },
       });
       m.addLayer({
         id: 'anim-train', type: 'circle', source: 'anim', filter: ['==', ['geometry-type'], 'Point'],
-        paint: { 'circle-radius': 7, 'circle-color': '#0c0a08', 'circle-stroke-color': '#e4f222', 'circle-stroke-width': 4 },
+        paint: { 'circle-radius': 7, 'circle-color': C.ink, 'circle-stroke-color': '#e4f222', 'circle-stroke-width': 4 },
       });
       m.addLayer({
         id: 'preview-label', type: 'symbol', source: 'preview', filter: ['has', 'label'],
@@ -218,7 +232,7 @@ export default function MapView(p: Props) {
           'text-variable-anchor': ['top', 'bottom', 'left', 'right', 'top-left', 'top-right', 'bottom-left', 'bottom-right'], 'text-radial-offset': 0.7, 'text-justify': 'auto',
           'text-padding': 1, 'text-allow-overlap': false, 'symbol-sort-key': ['-', 1, ['get', 'mine']],
         },
-        paint: { 'text-color': '#0c0a08', 'text-halo-color': ['case', ['==', ['get', 'mine'], 1], '#e4f222', '#ffffff'], 'text-halo-width': 2.2 },
+        paint: { 'text-color': C.ink, 'text-halo-color': ['case', ['==', ['get', 'mine'], 1], '#e4f222', C.paper], 'text-halo-width': 2.2 },
       });
       m.moveLayer('anim-casing', 'st-sel-glow');
       m.moveLayer('anim-line', 'st-sel-glow');

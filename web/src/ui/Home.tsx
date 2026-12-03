@@ -4,6 +4,7 @@ import { fmtTime } from '../engine/data';
 import { archiveDates, dailyNumber, type Difficulty, type Engine, type GameState } from '../engine/game';
 import { dailyResults, loadGame, streak } from '../storage';
 import Icon from './Icon';
+import { useSettings } from './Settings';
 import '../home.css';
 
 interface HomeProps {
@@ -23,7 +24,7 @@ const HOW: [string, string, string][] = [
   ['camera', 'Take a picture', 'Ask the hider for a photo: the view from their station, somewhere within 20 km, or the closest statue, mountain, shrine, castle or bridge and how far it is.'],
   ['city', 'City', 'Inside Tokyo’s 23 wards or one of the 20 big designated cities, ask whether the hider’s nearest hospital, library, museum, park, university or police station is the same as yours, or ride a line through the city and back, watching every platform from the window (2 per game).'],
   ['cards', 'Earn powers', 'Below 800 stations left you get a free power, and every question that rules out 25% or more of the rest earns another.'],
-  ['curse', 'The hider fights back', 'Every question adds a small time bonus to the final time, and the hider draws cards and keeps one: curses like Cancelled train and Amnesia, or a Veto.'],
+  ['curse', 'The hider fights back', 'Every question adds a small time bonus to the final time, and the hider picks one of 2 or 3 cards: curses like Cancelled train and Amnesia, or a Veto.'],
   ['target', 'Final Approach', 'At 30 stations left, rides rule out every station you pass, first-letter questions unlock and you get one free Split. Powers are locked from then on.'],
   ['flag', 'Find them', 'Arrive at the hiding station to win. Your score is the game time used: lower is better.'],
 ];
@@ -164,6 +165,7 @@ function Feedback({ open, onClose }: { open: boolean; onClose: () => void }) {
 }
 
 function Top({ st, onInfo, onFeedback }: { st: number; onInfo: () => void; onFeedback: () => void }) {
+  const settings = useSettings(undefined, 'header');
   return (
     <header className="hx-top">
       <div className="brand brand-logo"><img src={import.meta.env.BASE_URL + 'logo-daily-ticket.png'} alt="Daily Ticket" width="80" height="40" /><span>Hide and Seek in Japan</span></div>
@@ -171,7 +173,9 @@ function Top({ st, onInfo, onFeedback }: { st: number; onInfo: () => void; onFee
         {st > 0 && <span className="hx-streak">{st}-day streak</span>}
         <button className="btn sm ghost" onClick={onFeedback} aria-label="Feedback" aria-haspopup="dialog"><Icon name="mail" size={16} /><span className="hx-lbl">Feedback</span></button>
         <button className="btn sm ghost" onClick={onInfo} aria-label="Info" aria-haspopup="dialog"><Icon name="info" size={16} /><span className="hx-lbl">Info</span></button>
+        {settings.button}
       </div>
+      {settings.ui}
     </header>
   );
 }

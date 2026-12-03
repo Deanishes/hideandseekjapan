@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
-import { CARD_INFO, SEEKER_INFO, type CardKind, type SeekerKind } from '../engine/cards';
+import { CARD_INFO, SEEKER_INFO, cardsOffered, type CardKind, type SeekerKind } from '../engine/cards';
 import { fmtKm, fmtTime, stDist, type Station } from '../engine/data';
 import {
   ask, askContext, askPhoto, availability, bonusMinutes, cardBonus, powerBlock, dailyNumber, finalTime, giveUp, letterQuestions, photoUsed, playPower, playSplit, preview, questionCost,
@@ -17,6 +17,7 @@ import { useCardPops } from './CardPop';
 import { SoundToggle, playArrive } from './sound';
 import { useTutorial } from './Tutorial';
 import { myColor } from './Colors';
+import { useSettings, type PlayersPanel } from './Settings';
 import Countdown from './Countdown';
 import MapView, { type Circle, type Preview, type RideAnim } from './MapView';
 import { useMapNotes, type NoteShare } from './Notes';
@@ -41,6 +42,8 @@ export interface Remote {
   /** extra HUD/log content from the 1v1 screen */
   emotes?: string[];
   onEmote?: (text: string) => void;
+  /** who is in the room, for Settings (the host can remove players) */
+  players?: PlayersPanel;
   /** group play: map notes shared with the other seekers */
   notes?: NoteShare;
   /** the colour this player chose for their dot */
@@ -442,6 +445,7 @@ export default function Game({ engine: E, initial, slot, onExit, onNewPractice, 
 
   const mapPreview = pv;
   const notes = useMapNotes(E, g.seedKey, remote?.notes);
+  const settings = useSettings(remote?.players);
   const activity = useActivity('Activity', `${g.log.filter((l) => l.t === 'ask').length} questions · ${g.log.filter((l) => l.t === 'ride').length} rides · ${fmtTime(g.time)}`, () => (
     <>
       <div className="row act-tools">
@@ -491,14 +495,15 @@ export default function Game({ engine: E, initial, slot, onExit, onNewPractice, 
       <HereSign s={here} e={E} />
       <div className="map-side">
         <div className="legend glass">
-        <span><i style={{ background: '#0c0a08' }} />Still possible</span>
-        <span><i style={{ background: '#d3d3d3' }} />Ruled out</span>
-        <span><i style={{ background: '#e4f222', boxShadow: '0 0 0 1px #0c0a08' }} />Targeted</span>
-        <span><i style={{ background: youColor, boxShadow: '0 0 0 2px #0c0a08' }} />You</span>
+        <span><i style={{ background: 'var(--ink)' }} />Still possible</span>
+        <span><i style={{ background: 'var(--smoke)' }} />Ruled out</span>
+        <span><i style={{ background: '#e4f222', boxShadow: '0 0 0 1px var(--ink)' }} />Targeted</span>
+        <span><i style={{ background: youColor, boxShadow: '0 0 0 2px var(--ink)' }} />You</span>
       </div>
         {notes.button}
         {tut.button}
         {activity.button}
+        {settings.button}
       </div>
       {busy && <div className="toast" role="status">{remote?.pendingText ?? `Waiting for ${remote?.opponent}’s answer…`}</div>}
       {photoBusy && <div className="toast" role="status">The hider is taking a picture…</div>}
@@ -561,7 +566,7 @@ export default function Game({ engine: E, initial, slot, onExit, onNewPractice, 
                   <button className="btn primary" disabled={!!why} onClick={() => doAsk(selQ)}>
                     <Icon name={selQ.spot ? 'eye' : 'ask'} size={18} />{selQ.spot ? 'Ride along' : 'Ask'}{cost ? ` · +${cost} min` : ' · free'}
                   </button>
-                  <span className="small muted">Adds a {selQ.draws * 5} min time bonus at the end. The hider draws {selQ.draws} card{selQ.draws > 1 ? 's and keeps one' : ''}.</span>
+                  <span className="small muted">Adds a {selQ.draws * 5} min time bonus at the end. The hider picks one of {cardsOffered(selQ.draws)} cards.</span>
                 </div>
               </>
             );
@@ -584,7 +589,7 @@ export default function Game({ engine: E, initial, slot, onExit, onNewPractice, 
             <button className="btn primary" disabled={ended || photoBusy || busy || photoUsed(g, photoSel)} onClick={() => doPhoto(photoSel)}>
               <Icon name="camera" size={18} />{g.effects.freeAsk ? 'Ask · free' : `Ask · +${PHOTO_COST} min`}
             </button>
-            <span className="small muted">Adds a 5 min time bonus at the end; the hider draws 1 card. Free if no photo exists.</span>
+            <span className="small muted">Adds a 5 min time bonus at the end; the hider picks one of 2 cards. Free if no photo exists.</span>
           </div>
         </section>
       )}
@@ -900,6 +905,7 @@ export default function Game({ engine: E, initial, slot, onExit, onNewPractice, 
       {!ended && !showEnd && !intro && tut.ui}
       {!intro && pops.ui}
       {activity.ui}
+      {settings.ui}
       {intro && <Countdown from={S[g.start].en} fromJa={S[g.start].ja} onDone={() => setIntro(false)} />}
       {explain.length > 0 && !showEnd && !finalIntro && !pops.open && !intro && <ExplainModal x={explain[0]} onClose={closeExplain} />}
       {showEnd && ended && (
@@ -949,7 +955,7 @@ function ExplainModal({ x, onClose }: { x: Explain; onClose: () => void }) {
         <div className="body">
           <p><b>What it does:</b> {info.text}</p>
           {hider && x.blocked && <p>Your <b>Shield</b> stopped it, so it has no effect this time.</p>}
-          {hider && !x.blocked && x.card !== 'veto' && <p>After every answer the hider draws cards and keeps one. Curses slow you down; you can clear them with the <b>Clear Signal</b> power or block the next one with a <b>Shield</b>.</p>}
+          {hider && !x.blocked && x.card !== 'veto' && <p>After every answer the hider picks one of 2 or 3 cards. Curses slow you down; you can clear them with the <b>Clear Signal</b> power or block the next one with a <b>Shield</b>.</p>}
           {hider && x.card === 'veto' && <p>The hider vetoes questions that would give too much away. Try a question that splits the map less sharply, or come back to it later.</p>}
           {!hider && <p>You earned it with a question that ruled out a big share of the stations still possible (powers can be earned below {POWER_UNLOCK} stations). Find it in the <b>Powers</b> tab and use it whenever you like.</p>}
           <p className="small">This explanation only appears the first time.</p>

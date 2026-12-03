@@ -77,3 +77,24 @@ export function SoundToggle() {
     </button>
   );
 }
+
+/** the hider's emotes, heard on the seekers' devices */
+export function playEmote(id: string) {
+  const a = audio();
+  if (!a) return;
+  const t = a.currentTime + 0.01;
+  if (id === 'wave') {
+    // "catch me!": two quick whistles up
+    tone(a, 520, t, 0.22, 0.05, 'sine', 1040);
+    tone(a, 620, t + 0.24, 0.3, 0.05, 'sine', 1240);
+  } else if (id === 'tick') {
+    // a clock: tick, tock, tick, tock
+    for (let i = 0; i < 4; i++) tone(a, i % 2 ? 1250 : 1650, t + i * 0.22, 0.05, 0.05, 'square');
+  } else if (id === 'cold') {
+    // brrr: a shivering slide down
+    for (let i = 0; i < 6; i++) tone(a, 980 - i * 70 + (i % 2) * 60, t + i * 0.07, 0.09, 0.035, 'triangle');
+  } else {
+    // ha ha ha
+    [720, 640, 560].forEach((f, i) => tone(a, f, t + i * 0.15, 0.12, 0.05, 'triangle', f * 0.85));
+  }
+}

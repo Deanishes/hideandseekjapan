@@ -7,7 +7,7 @@ import { buildQuestions } from '../engine/questions';
 import type { Category } from '../engine/questions';
 import { journeyTo, shortestTree } from '../engine/routing';
 import {
-  CONFIRM_SECONDS, EMOTES, radiusFor, turnLabel, GIVEUP_PENALTY, MAX_GROUP, SEEKER_MOVES, applyAct, hourlyDraws, bonusOf, finishRound, firstChoice, isGroup, joinMatch, leaders, maskGame,
+  CONFIRM_SECONDS, EMOTES, EMOTE_COOLDOWN, HIDER_EMOTES, removePlayer, radiusFor, turnLabel, GIVEUP_PENALTY, MAX_GROUP, SEEKER_MOVES, applyAct, hourlyDraws, bonusOf, finishRound, firstChoice, isGroup, joinMatch, leaders, maskGame,
   newMatch, nextRound, roomCode, seekerLabel, seekersOf, startMatch, startRound, totals, updatePlayer, writerOf, type Act, type Match, type MatchMode, type Player,
 } from '../engine/versus';
 import { Room } from '../net';
@@ -17,7 +17,8 @@ import { useActivity } from './Activity';
 import MapView, { type RideAnim } from './MapView';
 import { clearRoomNotes, useMapNotes } from './Notes';
 import { useCardPops } from './CardPop';
-import { SoundToggle, playArrive } from './sound';
+import { SoundToggle, playArrive, playEmote } from './sound';
+import { useSettings, type PlayersPanel } from './Settings';
 import { useTutorial } from './Tutorial';
 import Countdown from './Countdown';
 import { ColorPicker, Dot, colorOf, freeColor } from './Colors';
@@ -81,6 +82,8 @@ export default function Versus({ engine: E, onExit, initialCode }: { engine: Eng
   const [conn, setConn] = useState<[number, number]>([0, 0]);
   const [pending, setPending] = useState<Act | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
+  /** the hider's latest emote, shown as an animation on the seekers' screens */
+  const [emoFx, setEmoFx] = useState<{ emo: string; name: string; key: number } | null>(null);
   const [hostRounds, setHostRounds] = useState<number | null>(null);
   const [hostMode, setHostMode] = useState<MatchMode>('duel');
   /** my vote on the team's current proposal (resent until the hider has it) */
@@ -308,10 +311,21 @@ export default function Versus({ engine: E, onExit, initialCode }: { engine: Eng
       return;
     }
     if (a.type === 'emote') {
-      setNotice(`${m.players.find((p) => p.id === a.from)?.name ?? 'Opponent'}: “${a.text}”`);
+      const who = m.players.find((p) => p.id === a.from)?.name ?? 'Opponent';
+      if (a.emo && HIDER_EMOTES.some((x) => x.id === a.emo)) {
+        setEmoFx({ emo: a.emo, name: who, key: Date.now() });
+        playEmote(a.emo);
+      } else setNotice(`${who}: “${a.text}”`);
       return;
     }
     if (writerOf(m) !== self.id) return;
+    if (a.type === 'kick') {
+      // only the host may remove players
+      if (a.from !== m.players[0]?.id) return;
+      const n = removePlayer(E, m, a.target);
+      if (n) publish(n);
+      return;
+    }
     if (a.type === 'join') {
       // colours are unique in a room: a colour someone already has becomes the first free one
       const taken = m.players.map((p) => colorOf(p.color));
@@ -376,6 +390,41 @@ export default function Versus({ engine: E, onExit, initialCode }: { engine: Eng
     onExit();
   };
 
+  /** the hider's emote bar: an animation and a sound on the seekers' screens */
+  const emoteHider = (emo: string) => {
+    const x = HIDER_EMOTES.find((h) => h.id === emo);
+    if (!x) return;
+    room.current?.sendAct({ id: uid(), from: self.id, type: 'emote', text: `${x.glyph} ${x.label}`, emo });
+    setNotice(`You sent ${x.glyph} ${x.label}`);
+  };
+
+  /** the host removes a player. The device that writes the room does it; if that is the quiet
+   *  player themselves (the hider), the host takes over and writes it directly */
+  const kick = (id: string) => {
+    const m = mRef.current;
+    if (!m || m.players[0]?.id !== self.id) return;
+    const w = writerOf(m);
+    if (w === self.id || w === id) {
+      const n = removePlayer(E, m, id);
+      if (n) publish(n);
+    } else {
+      room.current?.sendAct({ id: uid(), from: self.id, type: 'kick', target: id });
+      setNotice(`Removing ${m.players.find((p) => p.id === id)?.name ?? 'the player'}…`);
+    }
+  };
+  const roleOf = (m: Match, i: number) => {
+    const r: string[] = [];
+    if (i === 0) r.push('host');
+    if (m.phase === 'pick' || m.phase === 'seek') r.push(i === m.hider ? 'hiding' : 'seeking');
+    else if (m.phase === 'roundEnd' && i === m.hider) r.push('hides next');
+    return r.join(' · ') || 'player';
+  };
+  const panel: PlayersPanel | undefined = match && myIdx >= 0 ? {
+    list: match.players.map((p, i) => ({ id: p.id, name: p.name, color: p.color, you: p.id === self.id, role: roleOf(match, i) })),
+    canKick: myIdx === 0, host: match.players[0].name, onKick: kick,
+  } : undefined;
+  const settings = useSettings(panel, 'header');
+
   // ------------------------------------------------------------------ screens
   if (!code) {
     return <Setup self={self} onSelf={(p) => { setSelf(p); lsSet('hsj:me', p); }} onCreate={(rounds, mode) => {
@@ -405,6 +454,15 @@ export default function Versus({ engine: E, onExit, initialCode }: { engine: Eng
     }
   };
   const lobbyGroup = match ? isGroup(match) : hostMode === 'group';
+
+  if (match && myIdx < 0 && match.kicked?.includes(self.id)) {
+    return (
+      <Handoff kicker={`Room ${code}`} title={<>You were <em>removed</em></>} footer={status}>
+        <p>The host removed you from this room. You can open a new room, or ask them for a new code.</p>
+        <div className="row"><button className="btn primary" onClick={() => { setRoomParam(null); onExit(); }}>Home</button></div>
+      </Handoff>
+    );
+  }
 
   if (!match || match.phase === 'lobby' || myIdx < 0) {
     return (
@@ -439,8 +497,9 @@ export default function Versus({ engine: E, onExit, initialCode }: { engine: Eng
         <p>They are choosing a station within <b>{fmtTime(match.radius)}</b> by train of <b>{startSt.en}</b>. You start there as soon as they are hidden.</p>
         {isGroup(match) && seekersOf(match).length > 1 && <p>You seek together with <b>{seekersOf(match).filter((i) => i !== myIdx).map((i) => match.players[i].name).join(', ')}</b>. When anyone on the team asks, rides or plays a card, the others get {CONFIRM_SECONDS} seconds to confirm or say no.</p>}
         <Scores match={match} />
-        <div className="row"><button className="btn ghost" onClick={leave}>Leave room</button></div>
+        <div className="row"><button className="btn ghost" onClick={leave}>Leave room</button>{settings.button}</div>
         {notice && <p className="small">{notice}</p>}
+        {settings.ui}
       </Handoff>
     );
   }
@@ -449,7 +508,7 @@ export default function Versus({ engine: E, onExit, initialCode }: { engine: Eng
     if (amHider) {
       return (
         <HiderView
-          e={E} match={match} priv={priv} opponent={opponent} notice={notice} status={status} onExit={leave} onEmote={emote}
+          e={E} match={match} priv={priv} opponent={opponent} notice={notice} status={status} onExit={leave} onEmote={emoteHider} players={panel}
           onPlay={(i, cat) => {
             if (!priv) return;
             const r = hiderPlay(priv, i, cat);
@@ -479,7 +538,7 @@ export default function Versus({ engine: E, onExit, initialCode }: { engine: Eng
           slot={null}
           onExit={leave}
           remote={{
-            state: match.game, send: sendSeeker, color: colorOf(self.color), pending: !!pending || !!proposal, opponent, emotes: EMOTES, onEmote: emote,
+            state: match.game, send: sendSeeker, color: colorOf(self.color), pending: !!pending || !!proposal, opponent, emotes: EMOTES, onEmote: emote, players: panel,
             pendingText: proposal ? (proposal.by === self.id ? `Waiting for your team to confirm · ${left}s` : 'Your team is deciding…') : undefined,
             notes: isGroup(match) && seekersOf(match).length > 1 ? {
               by: self.name.trim() || 'A seeker',
@@ -509,6 +568,7 @@ export default function Versus({ engine: E, onExit, initialCode }: { engine: Eng
           </div>
         )}
         {notice && <div className="toast good" style={{ top: 'auto', bottom: 'calc(var(--dock-h) + 16px)' }}>{notice}</div>}
+        {emoFx && <EmoteFx key={emoFx.key} emo={emoFx.emo} name={emoFx.name} onDone={() => setEmoFx(null)} />}
       </>
     );
   }
@@ -528,7 +588,10 @@ export default function Versus({ engine: E, onExit, initialCode }: { engine: Eng
         <div className="row">
           {amHider ? <button className="btn primary" onClick={() => publish(nextRound(match))}><Icon name="hide" size={18} />Choose my hiding spot{autoLeft != null && autoLeft > 0 ? ` · starts in ${autoLeft}s` : ''}</button> : <span className="small">{nextHider}’s round starts in a few seconds…</span>}
           <button className="btn ghost" onClick={leave}>Leave</button>
+          {settings.button}
         </div>
+        {notice && <p className="small">{notice}</p>}
+        {settings.ui}
       </Handoff>
     );
   }
@@ -754,7 +817,7 @@ function Setup({ self, onSelf, onCreate, onJoin, onExit }: { self: Player; onSel
               <li><span className="ic"><Icon name="hide" size={16} /></span><span><b>Hide</b>Round 1 starts at Tokyo Station. The hider picks any station within 3 h 30 by train; after that, each new hider has 4 h 30 from the last hiding spot. The {mode === 'duel' ? 'seeker knows' : 'seekers know'} that radius, nothing more.</span></li>
               <li><span className="ic"><Icon name="search" size={16} /></span><span><b>Seek</b>The seeker asks questions and rides trains, exactly like the daily hunt. The hider’s device answers automatically and truthfully.</span></li>
               <li><span className="ic"><Icon name="eye" size={16} /></span><span><b>Watch</b>The hider sees the seeker live: where they are, how far away by train, what they have ruled out.</span></li>
-              <li><span className="ic"><Icon name="curse" size={16} /></span><span><b>Fight back</b>Every question draws 1 to 3 cards and the hider keeps one; one more comes every game hour. The hider keeps one card of each draw (or none) and plays them any time: Cancelled train, Signal failure, Amnesia on a category of the hider’s choice, or an armed Veto. The hand holds {HAND_LIMIT} cards; over that, the hider uses or discards one.</span></li>
+              <li><span className="ic"><Icon name="curse" size={16} /></span><span><b>Fight back</b>After every question the hider picks one of 2 or 3 cards (or none); questions are the only way to get cards. Cards can be played any time: Cancelled train, Signal failure, Amnesia on a category of the hider’s choice, or an armed Veto. The hand holds {HAND_LIMIT} cards; over that, the hider uses or discards one.</span></li>
               <li><span className="ic"><Icon name="ride" size={16} /></span><span><b>{mode === 'duel' ? 'Swap' : 'Take turns'}</b>Once found, {mode === 'duel' ? 'the seeker hides next' : 'the next player in the group hides'}, starting from the spot just found, with 4 h 30 of travel to hide.</span></li>
               <li><span className="ic"><Icon name="flag" size={16} /></span><span><b>Win</b>Each hider’s time adds up: the game time the seekers took to find them, plus the Added Time Bonus of 5 min for every card a question drew. Longest total wins. Giving up as seeker costs a 60 min penalty.</span></li>
             </ul>
@@ -833,12 +896,14 @@ function HiderPick({ e, match, onPick, onExit, status }: { e: Engine; match: Mat
   );
 }
 
-function HiderView({ e, match, priv, opponent, notice, status, onExit, onPlay, onDiscard, onKeep, onEmote, proposal }: {
+function HiderView({ e, match, priv, opponent, notice, status, onExit, onPlay, onDiscard, onKeep, onEmote, proposal, players }: {
   e: Engine; match: Match; priv: GameState | null; opponent: string; notice: string | null; status: React.ReactNode;
   onExit: () => void; onPlay: (index: number, cat?: Category) => void; onDiscard: (index: number) => void; onKeep: (index: number) => void; onEmote: (t: string) => void;
   proposal: { label: string; by: string; left: number } | null;
+  players?: PlayersPanel;
 }) {
   const S = e.data.stations;
+  const settings = useSettings(players);
   const g = priv ?? match.game!;
   const [sel, setSel] = useState<number | null>(null);
   const [cat, setCat] = useState<Category>('radar');
@@ -881,7 +946,6 @@ function HiderView({ e, match, priv, opponent, notice, status, onExit, onPlay, o
   const activity = useActivity('Activity', `${g.log.filter((l) => l.t === 'ask').length} questions · ${g.log.filter((l) => l.t === 'ride').length} rides · hidden for ${fmtTime(g.time)}`, () => (
     <>
       <div className="row act-tools">
-        {EMOTES.map((t) => <button key={t} className="btn sm" onClick={() => onEmote(t)}>{t}</button>)}
         <SoundToggle />
       </div>
       {priv && <p className="small muted" style={{ margin: '0 0 8px' }}>Time bonus so far: +{bonusOf(priv)} min ({priv.qBonus ?? 0} from questions, {cardBonus(priv)} from cards in hand).</p>}
@@ -924,13 +988,14 @@ function HiderView({ e, match, priv, opponent, notice, status, onExit, onPlay, o
       <div className="map-side">
         <div className="legend glass">
         <span><i style={{ background: seekColor, boxShadow: '0 0 0 2px #0c0a08' }} />{opponent}</span>
-        <span><i style={{ background: '#0c0a08', boxShadow: `0 0 0 2px ${hideColor}` }} />You</span>
-        <span><i style={{ background: '#0c0a08' }} />They suspect</span>
+        <span><i style={{ background: 'var(--ink)', boxShadow: `0 0 0 2px ${hideColor}` }} />You</span>
+        <span><i style={{ background: 'var(--ink)' }} />They suspect</span>
         <span><i style={{ background: '#d3d3d3' }} />Ruled out</span>
       </div>
         {notes.button}
         {tut.button}
         {activity.button}
+        {settings.button}
       </div>
       {shown && <div className="toast" role="status">{shown}</div>}
 
@@ -963,6 +1028,7 @@ function HiderView({ e, match, priv, opponent, notice, status, onExit, onPlay, o
       {!intro && tut.ui}
       {!intro && pops.ui}
       {activity.ui}
+      {settings.ui}
       {intro && <Countdown from={S[match.start].en} fromJa={S[match.start].ja} onDone={() => setIntro(false)} />}
       {pick && !pops.open && !intro && (
         <div className="confirm-wrap" role="dialog" aria-modal="true" aria-labelledby="pk-t">
@@ -1019,12 +1085,13 @@ function HiderView({ e, match, priv, opponent, notice, status, onExit, onPlay, o
           <div className="tabs">
             <span className="tab on"><Icon name="cards" size={18} />Cards{g.hand.length > 0 && <span className="badge">{g.hand.length}</span>}</span>
           </div>
-          <div className="dock-hint">Each question draws cards and you keep one; you also draw one every game hour. Play curses whenever you like. Everything {opponent} has done is under Activity.</div>
+          <EmoteBar onEmote={onEmote} />
+          <div className="dock-hint">After each question, pick one of 2 or 3 cards. Play curses whenever you like. Everything {opponent} has done is under Activity.</div>
           {status}
         </div>
         <div className="dock-body">
             <div className="strip">
-              {g.hand.length === 0 && <div className="empty">No cards yet. The hider draws them when {opponent} asks questions, and one every game hour.</div>}
+              {g.hand.length === 0 && <div className="empty">No cards yet. After each question {opponent} asks, you pick one of 2 or 3.</div>}
               {g.hand.map((c, i) => {
                 const info = CARD_INFO[c];
                 return (
@@ -1038,12 +1105,48 @@ function HiderView({ e, match, priv, opponent, notice, status, onExit, onPlay, o
                 <div className="tile tbonus" role="status" aria-label={`Added time bonus: ${bonusOf(priv)} minutes`}>
                   <span className="row" style={{ gap: 8 }}><Icon name="bonus" size={20} /><span className="t-title">Added Time Bonus</span></span>
                   <span className="tb-val">+{bonusOf(priv)} min</span>
-                  <span className="why" title={`${ASK_BONUS} min for every card a question draws`}>Added when the hider is found</span>
+                  <span className="why" title={`${ASK_BONUS} to ${ASK_BONUS * 3} min for every question asked`}>Added when the hider is found</span>
                 </div>
               )}
             </div>
         </div>
       </nav>
+    </div>
+  );
+}
+
+/** the hider's emote bar next to the cards: one emote every EMOTE_COOLDOWN seconds */
+function EmoteBar({ onEmote }: { onEmote: (id: string) => void }) {
+  const [until, setUntil] = useState(0);
+  const [, tick] = useState(0);
+  useEffect(() => {
+    if (!until) return;
+    const t = setInterval(() => { tick((x) => x + 1); if (Date.now() >= until) { setUntil(0); clearInterval(t); } }, 1000);
+    return () => clearInterval(t);
+  }, [until]);
+  const left = until ? Math.max(0, Math.ceil((until - Date.now()) / 1000)) : 0;
+  return (
+    <div className="emote-bar" role="group" aria-label={left ? `Emotes: next in ${left} seconds` : 'Emotes for the seekers'}>
+      {HIDER_EMOTES.map((x) => (
+        <button key={x.id} className="emote-btn" disabled={left > 0} title={left ? `Next emote in ${left}s` : x.label} aria-label={x.label}
+          onClick={() => { onEmote(x.id); setUntil(Date.now() + EMOTE_COOLDOWN * 1000); }}>
+          <span aria-hidden="true">{x.glyph}</span>
+        </button>
+      ))}
+      {left > 0 && <span className="emote-cd" aria-hidden="true">{left}s</span>}
+    </div>
+  );
+}
+
+/** the hider's emote on a seeker's screen: a big animated emoji with its words, gone after a few seconds */
+function EmoteFx({ emo, name, onDone }: { emo: string; name: string; onDone: () => void }) {
+  const x = HIDER_EMOTES.find((h) => h.id === emo);
+  useEffect(() => { const t = setTimeout(onDone, 3200); return () => clearTimeout(t); }, []);  // eslint-disable-line react-hooks/exhaustive-deps
+  if (!x) return null;
+  return (
+    <div className={'emote-fx emo-' + x.id} role="status">
+      <span className="emote-glyph" aria-hidden="true">{x.glyph}</span>
+      <span className="emote-say"><b>{name}</b> {x.label}</span>
     </div>
   );
 }

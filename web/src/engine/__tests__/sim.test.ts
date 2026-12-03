@@ -4,10 +4,11 @@ import { join } from 'node:path';
 import { majorAirportsOnly, type GameData, type Station } from '../data';
 import type { CityData } from '../city';
 import { buildNetwork, shortestTree, journeyTo } from '../routing';
-import { newGame, ask, ride, powerBlock, askContext, availability, finalTime, playPower, playSplit, letterQuestions, windowSweep, migrate, POWER_UNLOCK, ENDGAME_AT, type Engine, type GameState } from '../game';
+import { newGame, ask, ride, powerBlock, askContext, availability, finalTime, playPower, playSplit, letterQuestions, windowSweep, migrate, hiderKeep, POWER_UNLOCK, ENDGAME_AT, type Engine, type GameState } from '../game';
 import { buildQuestions, categoryLocked } from '../questions';
+import { cardsOffered } from '../cards';
 import { cityOf } from '../city';
-import { applyAct, finishRound, joinMatch, maskGame, newMatch, nextRound, startMatch, startRound, totals, radiusFor, type Act } from '../versus';
+import { applyAct, hourlyDraws, finishRound, joinMatch, maskGame, newMatch, nextRound, startMatch, startRound, totals, radiusFor, type Act } from '../versus';
 import { hiderPlay, tokyoStation, reachableWithin, askPhoto, photoUsed } from '../game';
 
 function load(): GameData {
@@ -258,14 +259,26 @@ describe('engine', () => {
     console.log('1v1 totals', t, m.results.map((r) => `${S[r.spot].en} ${r.time}+${r.bonus}`));
   });
 
-  it('1v1: curses stay in the hider hand until played, hourly draws happen', () => {
+  it('1v1: cards only come from questions, 2 or 3 to choose from; curses wait in the hand', () => {
     let m = joinMatch(newMatch(E, 'TEST2', { id: 'a', name: 'A' }, 2), { id: 'b', name: 'B' })!;
     const reach = reachableWithin(E, m.start, m.radius);
     let g = startRound(E, m, reach[reach.length >> 1])!.priv;
     const ride1 = reach.find((id) => { const t = shortestTree(net, g.here).time[id]; return t > 70 && id !== g.hide; })!;
-    g = applyAct(E, g, { id: '1', from: 'b', type: 'ride', to: ride1 })!;
-    expect(g.log.some((l) => l.t === 'shift')).toBe(true);
-    expect(g.hand.length).toBeGreaterThan(0);
+    // a ride of over an hour: no card any more
+    g = hourlyDraws(applyAct(E, g, { id: '1', from: 'b', type: 'ride', to: ride1 })!);
+    expect(g.log.some((l) => l.t === 'shift')).toBe(false);
+    expect(g.hand.length + (g.picks?.length ?? 0)).toBe(0);
+    // every question offers 2 or 3 cards to choose from (1-card questions offer 2)
+    expect([1, 2, 3].map(cardsOffered)).toEqual([2, 2, 3]);
+    for (let i = 0; i < 3; i++) {
+      const ctx = askContext(E, g, shortestTree(net, g.here));
+      const q = buildQuestions(ctx).find((x) => !availability(E, g, x, ctx))!;
+      g = applyAct(E, g, { id: 'q' + i, from: 'b', type: 'ask', key: q.key })!;
+      const offer = g.picks?.[g.picks.length - 1] ?? [];
+      expect(offer.length).toBe(cardsOffered(q.draws));
+      g = hiderKeep(g, 0);
+    }
+    expect(g.hand.length).toBe(3);
     expect(g.log.some((l) => l.t === 'curse')).toBe(false);
   });
   it('radar distances once, thermometer 3 times, powers unlock with a free card below 800, photos', () => {

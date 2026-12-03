@@ -35,7 +35,7 @@
 .ticket .t-stub.col .btn { width: 100%; }
 .ticket .t-title { font-size: 26px; margin-bottom: 8px; }
 .ticket p { margin: 0; color: var(--ash); max-width: 46ch; }
-.ticket.dark { background: var(--obsidian); color: var(--paper); border-color: var(--obsidian); }
+.ticket.dark { background: var(--obsidian); color: var(--on-dark); border-color: var(--obsidian); }
 .ticket.dark p { color: #b5b4b2; }
 .ticket.dark .t-stub { border-left-color: #4a4948; }
 
@@ -140,3 +140,8 @@
 .hx-top .row { flex-wrap: nowrap; gap: 8px; flex: none; }
 .hx-top .brand { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 @media (max-width: 480px) { .hx-top .row .btn.sm { padding: 0 10px; } .hx-top .hx-lbl { display: none; } .hx-top .brand { font-size: 15px; } }
+
+/* dark mode (Settings) */
+[data-theme='dark'] .hx { scrollbar-color: #4a4946 var(--bone); }
+[data-theme='dark'] :is(.hx-c-copy p, .hx-info p, .hx-info .sources a) { color: #c9c7c3; }
+[data-theme='dark'] .ticket.dark { border-color: var(--hairline); }

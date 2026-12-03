@@ -1,4 +1,4 @@
-import {
+import { cardsOffered,
   ASK_BONUS, CARD_INFO, DECK, HAND_LIMIT, REWARD_ONE, REWARD_TWO, SEEKER_DECK, SEEKER_HAND_LIMIT, cardValue,
   type CardKind, type SeekerKind,
 } from './cards';
@@ -326,7 +326,7 @@ export function askPhoto(g0: GameState, kind: PhotoKind, photo: Photo | null): G
   if (photo) {
     const extra: LogEntry[] = [];
     g.qBonus = (g.qBonus ?? 0) + ASK_BONUS;
-    drawCards(g, 1, rng, extra);
+    drawCards(g, cardsOffered(1), rng, extra);
     g.log.push(...extra);
   }
   g.rng = rng.state;
@@ -486,7 +486,7 @@ export function ask(e: Engine, g0: GameState, q: Question): AskResult {
   const rewards = earnPowers(g, earn, rng, extra);
   const lostEntry = extra.find((l) => l.t === 'reward') as Extract<LogEntry, { t: 'reward' }> | undefined;
   g.qBonus = (g.qBonus ?? 0) + ASK_BONUS * q.draws;
-  drawCards(g, q.draws, rng, extra);
+  drawCards(g, cardsOffered(q.draws), rng, extra);
   g.log.push(...extra);
   checkEndgame(g);
   g.rng = rng.state;

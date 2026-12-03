@@ -22,6 +22,9 @@ export const DECK: CardKind[] = [
 ];
 
 export const HAND_LIMIT = 6;
+/** cards the hider gets to choose from after a question (keeping one, or none): 2 or 3, never more.
+ *  Questions are the only way to get cards; there is no hourly card any more. */
+export const cardsOffered = (draws: number) => Math.min(3, Math.max(2, draws));
 /** every question adds this much to the final time per card it draws (5 to 15 min a question) */
 export const ASK_BONUS = 5;
 

@@ -8,7 +8,7 @@ const SEEKER: Step[] = [
   { icon: 'ask', title: 'Ask questions', text: 'Open Ask and pick a question. The map shows which stations a Yes or a No would rule out. Black dots are still possible; grey ones are ruled out.' },
   { icon: 'ride', title: 'Ride the trains', text: 'Tap a station on the map, or search for one in Ride, to travel there. Asking from somewhere new opens up new questions. To win, ride to the hiding spot.' },
   { icon: 'cards', title: 'Earn powers', text: 'Once fewer than 800 stations are left, a question that rules out a big share of them earns a power: Express Pass, Compass, Shield and more. Use them from Powers.' },
-  { icon: 'curse', title: 'The hider fights back', text: 'Each question draws the hider 1 to 3 cards, and the hider keeps one: curses that slow the seeker down, or a Veto. Every question also adds an Added Time Bonus of 5 min per card drawn to the final time.' },
+  { icon: 'curse', title: 'The hider fights back', text: 'After each question the hider picks one of 2 or 3 cards: curses that slow the seeker down, or a Veto. Every question also adds an Added Time Bonus of 5 to 15 min to the final time.' },
   { icon: 'target', title: 'Final Approach', text: 'With 30 stations or fewer left, the Final tab opens. Rides now sweep the stations you pass from the train window, and Split cuts the list in two.' },
   { icon: 'note', title: 'Keep notes', text: 'Use Note on the right of the map to pin a sticky note anywhere. That’s it: good luck. Tap Tutorial, under Note, to see these cards again.' },
 ];
@@ -16,9 +16,9 @@ const SEEKER: Step[] = [
 const HIDER: Step[] = [
   { icon: 'hide', title: 'You are hiding', text: 'The seekers are hunting for your station. Your score is the game time they take to find you, so make every question count against them.' },
   { icon: 'search', title: 'Watch them come', text: 'The map shows where they are, what they still suspect and every ride they take. Their questions and answers appear at the top of the screen.' },
-  { icon: 'cards', title: 'Keep one card per question', text: 'Each question draws the hider 1 to 3 cards: keep one, or none. One more card comes every game hour. The hand holds 6 cards; greyed-out cards can’t be played yet.' },
+  { icon: 'cards', title: 'Keep one card per question', text: 'After each question, pick one of 2 or 3 cards, or none. Questions are the only way to get cards. The hand holds 6 cards; greyed-out cards can’t be played yet.' },
   { icon: 'curse', title: 'Play curses', text: 'Tap a card in Cards to play it: Cancelled train, Signal failure, Amnesia on a category of your choice, or arm a Veto for their next question.' },
-  { icon: 'bonus', title: 'Added Time Bonus', text: 'Every question the seekers ask adds 5 min per card drawn to the hider’s time. The running total sits at the right of the Cards tab.' },
+  { icon: 'bonus', title: 'Added Time Bonus', text: 'Every question the seekers ask adds 5 to 15 min to the hider’s time, depending on the question. The running total sits at the right of the Cards tab.' },
 ];
 
 const KEY = { seeker: 'hsj:tutorial:hidden', hider: 'hsj:tutorial:hider:hidden' };

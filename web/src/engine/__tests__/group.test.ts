@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
-import { firstChoice, joinMatch, keptHand, nextRound, seekerOf, seekersOf, startMatch, finishRound, leaders, updatePlayer, type Match } from '../versus';
-import { cardBlock, hiderKeep, bonusMinutes, powerBlock, type GameState } from '../game';
+import { firstChoice, removePlayer, joinMatch, keptHand, nextRound, seekerOf, seekersOf, startMatch, finishRound, leaders, updatePlayer, type Match } from '../versus';
+import { cardBlock, hiderKeep, type Engine, bonusMinutes, powerBlock, type GameState } from '../game';
 import { DECK } from '../cards';
 import { pickFirst, radiusFor, turnLabel } from '../versus';
 
@@ -10,6 +10,36 @@ const base = (mode: 'duel' | 'group'): Match => ({
 });
 
 describe('multiplayer', () => {
+  it('the host removes a quiet player: in the lobby, as a seeker, as the hider, down to one player', () => {
+    const E = { data: { playable: [7], stations: { 7: { ja: '東京', modes: ['shinkansen'] } } } } as unknown as Engine;
+    let l = base('group');
+    for (const id of ['b', 'c', 'd']) l = joinMatch(l, { id, name: id.toUpperCase() })!;
+    // lobby: gone from the list, can't come back, the host can't be removed
+    const l2 = removePlayer(E, { ...l, firstPick: 3 }, 'c')!;
+    expect(l2.players.map((p) => p.id)).toEqual(['a', 'b', 'd']);
+    expect(l2.firstPick).toBe(2);
+    expect(joinMatch(l2, { id: 'c', name: 'C' })).toBeNull();
+    expect(removePlayer(E, l, 'a')).toBeNull();
+    // seeking: B hides, C (a seeker) goes quiet: the game goes on, B still hides
+    const seek: Match = { ...startMatch(l, 1)!, phase: 'seek', game: {} as GameState, results: [{ round: 0, hider: 2, time: 50, bonus: 0, spot: 1, found: true }] };
+    const s1 = removePlayer(E, seek, 'c')!;
+    expect(s1.phase).toBe('seek');
+    expect(s1.players[s1.hider].id).toBe('b');
+    expect(s1.results).toEqual([]);
+    expect(s1.rounds).toBe(6);
+    // the hider (B) goes quiet: the round ends without a score, C hides next from the same start
+    const s2 = removePlayer(E, seek, 'b')!;
+    expect(s2.phase).toBe('pick');
+    expect(s2.game).toBeNull();
+    expect(s2.players[s2.hider].id).toBe('c');
+    expect(s2.start).toBe(seek.start);
+    // 1v1: one player left goes back to the lobby
+    const d = { ...startMatch(joinMatch(base('duel'), { id: 'b', name: 'B' })!)!, phase: 'seek' as const, start: 3 };
+    const d1 = removePlayer(E, d, 'b')!;
+    expect(d1.phase).toBe('lobby');
+    expect(d1.players.map((p) => p.id)).toEqual(['a']);
+    expect(d1.start).toBe(7);
+  });
   it('1v1 waits in the lobby until the host is ready, and refuses a third player', () => {
     const l = joinMatch(base('duel'), { id: 'b', name: 'B' })!;
     expect(l.phase).toBe('lobby');

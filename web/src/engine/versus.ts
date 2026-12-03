@@ -5,7 +5,7 @@
 // publishes a masked copy of the game for the seeker.
 import { CARD_INFO, HAND_LIMIT, cardValue, type CardKind } from './cards';
 import {
-  ask, availability, askContext, endShift, giveUp, letterQuestions, newVersusGame, playPower, playSplit, ride,
+  ask, availability, askContext, giveUp, letterQuestions, newVersusGame, playPower, playSplit, ride,
   tokyoStation, type Engine, type GameState, type PhotoKind,
 } from './game';
 import { buildQuestions } from './questions';
@@ -50,6 +50,8 @@ export interface Match {
   /** waiting lobby: the host's choice of first hider (a player index, or random), seen by everyone */
   firstPick?: number | 'random';
   proposal?: Proposal | null;
+  /** ids of players the host removed; they can't join this room again */
+  kicked?: string[];
   /** a short message for everyone (or one player) */
   note?: { id: string; text: string; to?: string } | null;
 }
@@ -68,7 +70,10 @@ export type Act =
   | { id: string; from: string; type: 'profile'; name?: string; color?: string }
   | ({ id: string; from: string; label?: string } & SeekerMove)
   | { id: string; from: string; type: 'vote'; pid: string; yes: boolean }
-  | { id: string; from: string; type: 'emote'; text: string }
+  /** text: older devices show it as a message; emo: one of HIDER_EMOTES, played as an animation */
+  | { id: string; from: string; type: 'emote'; text: string; emo?: string }
+  /** the host asks the device that writes the room (the hider) to remove a player */
+  | { id: string; from: string; type: 'kick'; target: string }
   /** group play: a seeker's map notes for the team (the hider's device ignores them) */
   | { id: string; from: string; type: 'notes'; key: string; notes: { id: string; lat: number; lon: number; text: string; at: number; by?: string; deleted?: boolean }[] };
 
@@ -80,6 +85,15 @@ export const BASE_RADIUS = 210; // 3 h 30 from Tokyo
 export const LATER_RADIUS = 270; // 4 h 30 from every hiding spot after the first find
 export const GIVEUP_PENALTY = 60;
 export const EMOTES = ['Getting warmer?', 'Nice try', 'Tick tock', 'So close', 'Good luck', 'Well played'];
+/** the hider's emote bar (next to the cards): each plays an animation and a sound on the seekers' screens */
+export const HIDER_EMOTES: { id: string; label: string; glyph: string }[] = [
+  { id: 'wave', label: 'Catch me!', glyph: '👋' },
+  { id: 'tick', label: 'Tick tock', glyph: '⏰' },
+  { id: 'cold', label: 'Brrr, cold!', glyph: '🥶' },
+  { id: 'laugh', label: 'Ha ha!', glyph: '😂' },
+];
+/** seconds between two emotes from the hider */
+export const EMOTE_COOLDOWN = 30;
 
 export const radiusFor = (round: number) => (round <= 1 ? BASE_RADIUS : LATER_RADIUS);
 
@@ -156,7 +170,7 @@ export function maskGame(g: GameState): GameState {
 /** everyone waits in the lobby (1v1 too) until the host presses Ready */
 export function joinMatch(m: Match, p: Player): Match | null {
   const cap = isGroup(m) ? MAX_GROUP : 2;
-  if (m.phase !== 'lobby' || m.players.length >= cap || m.players.some((x) => x.id === p.id)) return null;
+  if (m.phase !== 'lobby' || m.players.length >= cap || m.players.some((x) => x.id === p.id) || m.kicked?.includes(p.id)) return null;
   return { ...m, players: [...m.players, p] };
 }
 
@@ -168,6 +182,40 @@ export function updatePlayer(m: Match, id: string, patch: { name?: string; color
   const name = patch.name?.trim().slice(0, 16);
   const players = m.players.map((p, k) => (k === i ? { ...p, ...(name ? { name } : {}), ...(patch.color ? { color: patch.color } : {}) } : p));
   return { ...m, players };
+}
+
+/** the host removes a player (someone who went quiet). The host can't be removed.
+ *  - lobby: they just leave the list
+ *  - one player left: back to the lobby, scores cleared, so others can join
+ *  - the current hider: the round ends without a score and the next player hides from the same start
+ *  - a seeker: the game goes on; their waiting proposal (if any) is dropped */
+export function removePlayer(e: Engine, m: Match, id: string): Match | null {
+  const k = m.players.findIndex((p) => p.id === id);
+  if (k <= 0) return null;
+  const who = m.players[k].name;
+  const players = m.players.filter((_, i) => i !== k);
+  const fix = (i: number) => (i > k ? i - 1 : i);
+  const kicked = [...(m.kicked ?? []), id].slice(-20);
+  const note = { id: `kick:${id}:${m.rev}`, text: `${who} was removed from the room.` };
+  const proposal = m.proposal && m.proposal.by !== id
+    ? { ...m.proposal, votes: Object.fromEntries(Object.entries(m.proposal.votes).filter(([v]) => v !== id)) }
+    : null;
+  const base: Match = { ...m, players, kicked, note, proposal };
+  if (m.phase === 'lobby') {
+    const fp = m.firstPick;
+    return { ...base, firstPick: typeof fp === 'number' ? (fp === k ? 0 : fix(fp)) : fp };
+  }
+  if (players.length < 2) {
+    return { ...base, phase: 'lobby', round: 1, hider: 0, start: tokyoStation(e.data), radius: radiusFor(1), game: null, results: [], done: [], proposal: null, firstPick: 0 };
+  }
+  const results = m.results.filter((r) => r.hider !== k).map((r) => ({ ...r, hider: fix(r.hider) }));
+  const rounds = isGroup(m) ? Math.max(m.round, (m.each ?? 1) * players.length) : m.rounds;
+  if (k === m.hider) {
+    const hider = k % players.length;
+    if (m.phase === 'pick' || m.phase === 'seek') return { ...base, results, rounds, hider, phase: 'pick', game: null, done: [], proposal: null };
+    return { ...base, results, rounds, hider: m.phase === 'done' ? 0 : hider };
+  }
+  return { ...base, results, rounds, hider: fix(m.hider) };
 }
 
 /** the host's first-hider choice in the lobby (older rooms: the choice made when creating it) */
@@ -227,11 +275,10 @@ export function applyAct(e: Engine, g: GameState, a: Act): GameState | null {
   return hourlyDraws(n);
 }
 
-/** every full hour of seeking, the hider draws a card */
+/** the hider used to draw a card every game hour; cards now only come from questions.
+ *  Kept so older callers still work: it changes nothing. */
 export function hourlyDraws(g: GameState): GameState {
-  let n = g;
-  while (n.status === 'playing' && Math.floor(n.time / 60) >= (n.shiftNo ?? 1)) n = endShift(n);
-  return n;
+  return g;
 }
 
 /** a hand over the limit at the end of a round keeps only its most valuable cards */
