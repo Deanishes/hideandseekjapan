@@ -565,3 +565,12 @@ details.howto[open] summary { border-bottom: 1px solid var(--hairline); }
   .cd-go { animation: fade 0.3s ease both; }
 }
 @keyframes cd-tick { from { opacity: 0.4; } to { opacity: 1; } }
+.tile.off { filter: grayscale(1); }
+.tile.off .t-title { color: var(--ash); }
+.tile.tbonus { cursor: default; background: var(--bone); border-style: dashed; margin-left: auto; }
+.tile.tbonus .tb-val { font-size: 24px; font-weight: 400; letter-spacing: -0.02em; line-height: 1.1; color: var(--ink); }
+.tile.tbonus { justify-content: space-between; }
+.tile.tbonus .t-title { font-size: 14px; white-space: nowrap; }
+.tile.tbonus .why { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; max-width: 100%; }
+.tile.tbonus { min-width: 236px; }
+.tile.tbonus { position: sticky; right: 0; z-index: 1; flex: none; border-style: solid; border-color: var(--line-strong); }

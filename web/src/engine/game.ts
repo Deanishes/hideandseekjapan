@@ -195,11 +195,9 @@ export function hiderPlay(g0: GameState, index: number, cat?: Category): { state
   const card = g0.hand[index];
   if (!card) return { state: g0, message: '', ok: false };
   const info = CARD_INFO[card];
-  if (info.type === 'bonus') return { state: g0, message: 'Time bonuses count automatically if you still hold them when you are found.', ok: false };
-  if ((card === 'cancelled' || card === 'signal') && g0.curse) return { state: g0, message: `${CARD_INFO[g0.curse].name} is already waiting for the seeker's next ride.`, ok: false };
-  if (card === 'amnesia' && g0.amnesia && g0.qCount < g0.amnesia.until) return { state: g0, message: 'Amnesia is already active.', ok: false };
+  const blocked = cardBlock(g0, card);
+  if (blocked) return { state: g0, message: blocked, ok: false };
   if (card === 'amnesia' && !cat) return { state: g0, message: 'Choose a category to lock.', ok: false };
-  if (card === 'veto' && g0.vetoArmed) return { state: g0, message: 'A veto is already armed.', ok: false };
   const g: GameState = structuredClone(g0);
   g.hand.splice(index, 1);
   g.discard.push(card);
@@ -230,15 +228,34 @@ export function hiderDiscard(g0: GameState, index: number): GameState {
   return g;
 }
 
-/** multiplayer: the hider keeps one card of the oldest waiting draw; the rest are discarded */
+/** multiplayer: the hider keeps one card of the oldest waiting draw (or none, index -1); the rest are discarded */
 export function hiderKeep(g0: GameState, index: number): GameState {
   const set = g0.picks?.[0];
-  if (!set || !set[index]) return g0;
+  if (!set || (index !== -1 && !set[index])) return g0;
   const g: GameState = structuredClone(g0);
   const [first] = g.picks!.splice(0, 1);
-  g.hand.push(first[index]);
+  if (index >= 0) g.hand.push(first[index]);
   g.discard.push(...first.filter((_, i) => i !== index));
   return g;
+}
+
+/** why the hider can't play this card right now (null: playable) */
+export function cardBlock(g: GameState, card: CardKind): string | null {
+  if (CARD_INFO[card].type === 'bonus') return 'Counts automatically while the hider holds it.';
+  if ((card === 'cancelled' || card === 'signal') && g.curse) return `${CARD_INFO[g.curse].name} is already waiting for the seeker’s next ride.`;
+  if (card === 'amnesia' && g.amnesia && g.qCount < g.amnesia.until) return 'Amnesia is already active.';
+  if (card === 'veto' && g.vetoArmed) return 'A veto is already armed.';
+  return null;
+}
+
+/** why the seeker can't use this power right now (null: usable) */
+export function powerBlock(g: GameState, card: SeekerKind): string | null {
+  if (g.endgame) return 'Powers are locked in the Final Approach.';
+  if (card === 'express' && g.effects.express) return 'An Express Pass is already active.';
+  if (card === 'freeAsk' && g.effects.freeAsk) return 'A Free Question is already waiting.';
+  if (card === 'shield' && g.effects.shield) return 'A Shield is already up.';
+  if (card === 'cleanse' && !g.curse && !(g.amnesia && g.qCount < g.amnesia.until)) return 'No curse to clear right now.';
+  return null;
 }
 
 /** upgrade a saved game from an older version */
@@ -601,7 +618,7 @@ export function playPower(e: Engine, g0: GameState, index: number): PowerResult 
   const rng = new Rng(g.rng);
   const card = g.seekerHand[index];
   // Final Approach: powers are locked
-  if (!card || g0.endgame) return { state: g0, message: '' };
+  if (!card || powerBlock(g0, card)) return { state: g0, message: '' };
   g.seekerHand.splice(index, 1);
   let message = '';
   let removed: number | undefined;

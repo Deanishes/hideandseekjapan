@@ -2,7 +2,7 @@ import { useEffect, useMemo, useRef, useState } from 'react';
 import { CARD_INFO, SEEKER_INFO, type CardKind, type SeekerKind } from '../engine/cards';
 import { fmtKm, fmtTime, stDist, type Station } from '../engine/data';
 import {
-  ask, askContext, askPhoto, availability, bonusMinutes, cardBonus, dailyNumber, finalTime, giveUp, letterQuestions, photoUsed, playPower, playSplit, preview, questionCost,
+  ask, askContext, askPhoto, availability, bonusMinutes, cardBonus, powerBlock, dailyNumber, finalTime, giveUp, letterQuestions, photoUsed, playPower, playSplit, preview, questionCost,
   ride, rideMinutes, splitPlan, thermoUsed, windowSweep, ENDGAME_AT, PHOTO_COST, PHOTO_INFO, PHOTO_KINDS, POWER_UNLOCK,
   type Engine, type GameState, type LogEntry, type Photo, type PhotoKind,
 } from '../engine/game';
@@ -12,6 +12,7 @@ import { journeyTo, shortestTree } from '../engine/routing';
 import { saveDaily, saveGame, streak } from '../storage';
 import Icon from './Icon';
 import { useCardPops } from './CardPop';
+import { SoundToggle, playArrive } from './sound';
 import { useTutorial } from './Tutorial';
 import { myColor } from './Colors';
 import Countdown from './Countdown';
@@ -301,7 +302,9 @@ export default function Game({ engine: E, initial, slot, onExit, onNewPractice, 
         const la = path.map((i) => S[i].lat), lo = path.map((i) => S[i].lon);
         const span = Math.max(Math.max(...lo) - Math.min(...lo), (Math.max(...la) - Math.min(...la)) * 1.4, 0.05);
         setFocus({ lat: (Math.min(...la) + Math.max(...la)) / 2, lon: (Math.min(...lo) + Math.max(...lo)) / 2, zoom: Math.max(4, Math.min(12, Math.log2(360 / span) - 1)) });
-        setAnim({ path, ms: Math.max(600, ((l.minutes + (l.extra ?? 0) - (l.saved ?? 0)) / 60) * 2000), key: g.log.length });
+        const ms = Math.max(600, ((l.minutes + (l.extra ?? 0) - (l.saved ?? 0)) / 60) * 2000);
+        setAnim({ path, ms, key: g.log.length });
+        setTimeout(playArrive, ms);
         if (g.status === 'playing') {
           const bits = [`${S[l.to].en}: nobody here`];
           if (l.swept) bits.push(`${l.swept} more ruled out from the window`);
@@ -616,6 +619,7 @@ export default function Game({ engine: E, initial, slot, onExit, onNewPractice, 
 
       {tab === 'powers' && powerSel != null && g.seekerHand[powerSel] && (() => {
         const k = g.seekerHand[powerSel];
+        const why = powerBlock(g, k);
         return (
           <section className="focus glass">
             <div className="head">
@@ -626,8 +630,8 @@ export default function Game({ engine: E, initial, slot, onExit, onNewPractice, 
               </div>
               <button className="x" onClick={() => setPowerSel(null)} aria-label="Close"><Icon name="close" size={18} /></button>
             </div>
-            {g.endgame && <div className="warn">Locked: powers can’t be used in the Final Approach.</div>}
-            <button className="btn violet" disabled={ended || g.endgame} onClick={() => doPower(powerSel)}><Icon name={SEEKER_INFO[k].icon} size={18} />Use {SEEKER_INFO[k].name}</button>
+            {why && <div className="warn">Can’t use it now: {why}</div>}
+            <button className="btn violet" disabled={ended || !!why} onClick={() => doPower(powerSel)}><Icon name={SEEKER_INFO[k].icon} size={18} />Use {SEEKER_INFO[k].name}</button>
           </section>
         );
       })()}
@@ -767,7 +771,7 @@ export default function Game({ engine: E, initial, slot, onExit, onNewPractice, 
                 </div>
               )}
               {g.seekerHand.map((k, i) => (
-                <button key={i} className={'tile power' + (g.endgame ? ' dim' : '')} aria-pressed={powerSel === i} onClick={() => { clearFocusCards(); setPowerSel(powerSel === i ? null : i); }}>
+                <button key={i} className={'tile power' + (powerBlock(g, k) ? ' dim off' : '')} aria-pressed={powerSel === i} title={powerBlock(g, k) ?? undefined} onClick={() => { clearFocusCards(); setPowerSel(powerSel === i ? null : i); }}>
                   <span className="row" style={{ gap: 8 }}><Icon name={SEEKER_INFO[k].icon} size={20} className="pi" /><span className="t-title">{SEEKER_INFO[k].name}</span></span>
                   <span className="why" style={{ display: '-webkit-box', WebkitLineClamp: 2, WebkitBoxOrient: 'vertical', overflow: 'hidden' }}>{SEEKER_INFO[k].text}</span>
                 </button>
@@ -835,6 +839,7 @@ export default function Game({ engine: E, initial, slot, onExit, onNewPractice, 
             <div className="logscroll">
               <div className="row" style={{ marginBottom: 8, gap: 6 }}>
                 {!ended && <button className="btn ghost" style={{ minHeight: 36, padding: '6px 12px' }} onClick={doGiveUp}><Icon name="flag" size={16} />Give up</button>}
+                <SoundToggle />
               </div>
               {remote?.onEmote && (
                 <div className="row" style={{ marginBottom: 8, gap: 6 }}>

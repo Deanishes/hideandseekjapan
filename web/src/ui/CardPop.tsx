@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from 'react';
 import { CARD_INFO, SEEKER_INFO, type CardKind } from '../engine/cards';
 import type { LogEntry } from '../engine/game';
 import Icon from './Icon';
+import { playCard } from './sound';
 
 /** a card that was just played, shown big in the middle of the screen for every player */
 export interface Pop { id: number; tone: 'curse' | 'power' | 'blocked' | 'veto'; kicker: string; name: string; icon: string; text: string; note?: string }
@@ -27,7 +28,7 @@ export function popFor(l: LogEntry, who: { seeker: string; hider: string }, note
   }
   if (l.t === 'blocked') {
     const c = CARD_INFO[l.card];
-    return { tone: 'blocked', kicker: 'Curse blocked', name: c.name, icon: 'shield', text: c.text, note: `${who.seeker === 'You' ? 'Your' : `${who.seeker}’s`} Shield stopped it. It has no effect.` };
+    return { tone: 'blocked', kicker: 'Curse blocked', name: c.name, icon: 'shield', text: c.text, note: 'The seeker’s Shield stopped it. It has no effect.' };
   }
   if (l.t === 'veto') {
     return { tone: 'veto', kicker: `Veto · ${who.hider}`, name: 'Veto', icon: 'veto', text: CARD_INFO.veto.text, note: `Refused: “${l.text}”` };
@@ -48,7 +49,7 @@ export function useCardPops(log: LogEntry[], key: string, who: { seeker: string;
     const fresh = log.slice(s.n);
     seen.current = { key, n: log.length };
     const pops = fresh.map((l) => popFor(l, who, noteFor?.(l))).filter((x): x is Omit<Pop, 'id'> => !!x).map((p) => ({ ...p, id: nextId.current++ }));
-    if (pops.length) setQueue((q) => [...q, ...pops]);
+    if (pops.length) { setQueue((q) => [...q, ...pops]); playCard(); }
   }, [log.length, key]);  // eslint-disable-line react-hooks/exhaustive-deps
   const top = queue[0];
   const ui = top ? <CardPop key={top.id} pop={top} more={queue.length - 1} onOk={() => setQueue((q) => q.slice(1))} /> : null;

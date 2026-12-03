@@ -1,0 +1,70 @@
+const { chromium } = require('playwright');
+require('fs').mkdirSync(__dirname + '/shots', { recursive: true });
+const OUT = __dirname + '/shots/';
+const BASE = 'http://localhost:4173/?broker=ws://localhost:8883';
+const gotIt = async (P) => { for (let i = 0; i < 6 && await P.locator('.overlay').count(); i++) { const b = P.getByRole('button', { name: /Got it|Let.s go|Start/ }).first(); if (await b.count()) await b.click(); else break; await P.waitForTimeout(200); } };
+(async () => {
+  const b = await chromium.launch();
+  const mk = async (vp, touch) => (await b.newContext({ viewport: vp, hasTouch: !!touch, deviceScaleFactor: 2 })).newPage();
+  const A = await mk({ width: 1280, height: 820 }), B = await mk({ width: 390, height: 844 }, 1), C = await mk({ width: 1280, height: 820 });
+  const errs = [];
+  for (const [n, p] of [['A', A], ['B', B], ['C', C]]) { p.on('pageerror', (e) => errs.push(n + ' ' + e.message)); p.on('console', (m) => m.type() === 'error' && errs.push(n + ' console ' + m.text())); }
+  await A.goto(BASE, { waitUntil: 'networkidle' });
+  await A.getByRole('button', { name: 'Open a room' }).click();
+  await A.locator('#nm').fill('Ann');
+  await A.getByRole('radio', { name: 'Group play' }).click();
+  await A.screenshot({ path: OUT + 'g-setup.png' });
+  await A.getByRole('button', { name: 'Create room' }).click();
+  await A.getByText('Gather your').waitFor({ timeout: 20000 });
+  const code = new URL(A.url()).searchParams.get('room');
+  for (const [P, n] of [[B, 'Ben'], [C, 'Cat']]) {
+    await P.goto(BASE + '&room=' + code, { waitUntil: 'networkidle' });
+    await P.locator('#gn').fill(n); await P.getByRole('button', { name: 'Join room' }).click();
+  }
+  await B.getByText('Waiting for').waitFor({ timeout: 20000 });
+  await A.getByRole('button', { name: 'Start with 3 players' }).waitFor({ timeout: 20000 });
+  await A.screenshot({ path: OUT + 'g-lobby-host.png' });
+  await B.screenshot({ path: OUT + 'g-lobby-guest.png' });
+  await A.getByRole('button', { name: 'Start with 3 players' }).click();
+  await A.getByText('Your reach').waitFor({ timeout: 20000 });
+  await B.getByText('is hiding').waitFor({ timeout: 20000 });
+  await B.screenshot({ path: OUT + 'g-wait.png' });
+  await A.waitForTimeout(1500);
+  await A.locator('.tile.dest').nth(5).click(); await A.waitForTimeout(500);
+  await A.getByRole('button', { name: /^Hide at/ }).click();
+  await B.locator('.role-pill').waitFor({ timeout: 20000 }); await C.locator('.role-pill').waitFor({ timeout: 20000 });
+  await B.waitForTimeout(2000); await C.waitForTimeout(1000);
+  await gotIt(B); await gotIt(C);
+  // notes: Ben writes, Cat sees, Cat edits, Ben sees, Ben deletes
+  const place = async (P, fx, fy) => { await P.locator('.note-btn:not(.tut-btn)').click(); const bx = await P.locator('.map').boundingBox(); await P.mouse.click(bx.width * fx, bx.height * fy); await P.locator('.note-card').waitFor(); };
+  const tapB = async (fx, fy) => { await B.locator('.note-btn:not(.tut-btn)').click(); const bx = await B.locator('.map').boundingBox(); await B.touchscreen.tap(bx.width * fx, bx.height * fy); await B.locator('.note-card').waitFor(); };
+  await tapB(0.6, 0.45);
+  await B.locator('#nt-x').fill('Ben: try the coast');
+  await B.getByRole('button', { name: 'Save note' }).click();
+  await C.locator('.note-pin').first().waitFor({ timeout: 10000 });
+  console.log('N1 C pins', await C.locator('.note-pin').count(), 'title', await C.locator('.note-pin').first().getAttribute('title'));
+  await C.locator('.note-pin').first().click();
+  await C.screenshot({ path: OUT + 'g-note-shared.png' });
+  await C.locator('#nt-x').fill('Cat: coast ruled out, go inland');
+  await C.getByRole('button', { name: 'Save note' }).click();
+  await B.waitForFunction(() => document.querySelector('.note-pin')?.getAttribute('title')?.includes('inland'), null, { timeout: 10000 });
+  console.log('N2 B title', await B.locator('.note-pin').first().getAttribute('title'));
+  await place(C, 0.3, 0.5); await C.locator('#nt-x').fill('second note'); await C.getByRole('button', { name: 'Save note' }).click();
+  await B.waitForFunction(() => document.querySelectorAll('.note-pin').length === 2, null, { timeout: 10000 });
+  console.log('N3 B pins', await B.locator('.note-pin').count(), 'A (hider) pins', await A.locator('.note-pin').count());
+  await B.locator('.note-pin').first().click(); await B.getByRole('button', { name: 'Delete' }).click();
+  await C.waitForFunction(() => document.querySelectorAll('.note-pin').length === 1, null, { timeout: 10000 });
+  console.log('N4 after delete C pins', await C.locator('.note-pin').count());
+  // round ends: Ben gives up, Cat confirms
+  B.on('dialog', (d) => d.accept());
+  await B.locator('.tab', { hasText: 'Log' }).click().catch(() => {});
+  await B.getByRole('button', { name: /Give up/ }).first().click();
+  await C.locator('.confirm').waitFor({ timeout: 15000 });
+  await C.getByRole('button', { name: 'Yes', exact: true }).click();
+  await C.getByText(/hid for/).waitFor({ timeout: 20000 });
+  await B.waitForTimeout(1500);
+  const keys = (P) => P.evaluate(() => Object.keys(localStorage).filter((k) => k.startsWith('hsj:notes:')));
+  console.log('N5 note keys after round: A', await keys(A), 'B', await keys(B), 'C', await keys(C));
+  console.log('errors', errs);
+  await b.close();
+})().catch((e) => { console.error(e); process.exit(1); });

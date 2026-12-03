@@ -1,27 +1,24 @@
-/** bonus5/10/20 are kept only so games saved before the Added Time Bonus cards still load */
+/** bonus cards are no longer in the deck; the kinds stay so older saved games still load and count */
 export type CardKind = 'bonus15' | 'bonus30' | 'bonus60' | 'bonus5' | 'bonus10' | 'bonus20' | 'cancelled' | 'signal' | 'amnesia' | 'veto';
 
 export const CARD_INFO: Record<CardKind, { name: string; type: 'bonus' | 'curse' | 'action'; text: string; minutes?: number }> = {
-  bonus15: { name: 'Added Time Bonus +15', type: 'bonus', text: '+15 min on your hiding time if you still hold it when you are found.', minutes: 15 },
-  bonus30: { name: 'Added Time Bonus +30', type: 'bonus', text: '+30 min on your hiding time if you still hold it when you are found.', minutes: 30 },
-  bonus60: { name: 'Added Time Bonus +60', type: 'bonus', text: '+60 min on your hiding time if you still hold it when you are found.', minutes: 60 },
+  bonus15: { name: 'Added Time Bonus +15', type: 'bonus', text: 'Adds 15 min to the hider’s time if the hider still holds it when found.', minutes: 15 },
+  bonus30: { name: 'Added Time Bonus +30', type: 'bonus', text: 'Adds 30 min to the hider’s time if the hider still holds it when found.', minutes: 30 },
+  bonus60: { name: 'Added Time Bonus +60', type: 'bonus', text: 'Adds 60 min to the hider’s time if the hider still holds it when found.', minutes: 60 },
   bonus5: { name: 'Time bonus S', type: 'bonus', text: '+5 min on your final time if the hider still holds it.', minutes: 5 },
   bonus10: { name: 'Time bonus M', type: 'bonus', text: '+10 min on your final time if the hider still holds it.', minutes: 10 },
   bonus20: { name: 'Time bonus L', type: 'bonus', text: '+20 min on your final time if the hider still holds it.', minutes: 20 },
-  cancelled: { name: 'Cancelled train', type: 'curse', text: 'Your next ride takes 45 min longer.', minutes: 45 },
-  signal: { name: 'Signal failure', type: 'curse', text: 'On your next ride all waiting times are doubled.' },
-  amnesia: { name: 'Amnesia', type: 'curse', text: 'One question category is locked for your next 3 questions.' },
-  veto: { name: 'Veto', type: 'action', text: 'The hider refuses to answer. You pay half the cost; the question is locked for 3 questions.' },
+  cancelled: { name: 'Cancelled train', type: 'curse', text: 'Makes the seeker’s next ride take 45 min longer.', minutes: 45 },
+  signal: { name: 'Signal failure', type: 'curse', text: 'Doubles every waiting time on the seeker’s next ride.' },
+  amnesia: { name: 'Amnesia', type: 'curse', text: 'Locks one question category for the seeker’s next 3 questions.' },
+  veto: { name: 'Veto', type: 'action', text: 'The hider refuses to answer the seeker’s next question. The seeker pays half its cost and can’t ask it again for 3 questions.' },
 };
 
 export const DECK: CardKind[] = [
-  ...Array(5).fill('bonus15'),
-  ...Array(3).fill('bonus30'),
-  ...Array(1).fill('bonus60'),
-  ...Array(3).fill('cancelled'),
-  ...Array(3).fill('signal'),
-  ...Array(2).fill('amnesia'),
-  ...Array(3).fill('veto'),
+  ...Array(4).fill('cancelled'),
+  ...Array(4).fill('signal'),
+  ...Array(3).fill('amnesia'),
+  ...Array(4).fill('veto'),
 ];
 
 export const HAND_LIMIT = 6;
@@ -38,13 +35,13 @@ export function cardValue(k: CardKind): number {
 export type SeekerKind = 'express' | 'freeAsk' | 'scout' | 'shield' | 'cleanse' | 'compass' | 'refund';
 
 export const SEEKER_INFO: Record<SeekerKind, { name: string; text: string; icon: string }> = {
-  express: { name: 'Express Pass', text: 'Your next ride has no waiting time: the train is already on the platform.', icon: 'zap' },
-  freeAsk: { name: 'Free Question', text: 'Your next question costs no game time.', icon: 'ticket' },
+  express: { name: 'Express Pass', text: 'Gives the seeker’s next ride no waiting time: the train is already on the platform.', icon: 'zap' },
+  freeAsk: { name: 'Free Question', text: 'Makes the seeker’s next question cost no game time.', icon: 'ticket' },
   scout: { name: 'Local Scout', text: 'A local tip rules out a fifth of the stations still possible, at random. Never the hiding spot.', icon: 'binoculars' },
-  shield: { name: 'Shield', text: 'Blocks the next curse the hider plays.', icon: 'shield' },
-  cleanse: { name: 'Clear Signal', text: 'Removes every curse that is active on you right now.', icon: 'sparkles' },
-  compass: { name: 'Compass', text: 'Reveals whether the hider is north, east, south or west of you. Everything in the other three directions is ruled out.', icon: 'compass' },
-  refund: { name: 'Time Refund', text: 'Takes 15 minutes off your game time.', icon: 'rewind' },
+  shield: { name: 'Shield', text: 'Blocks the next curse the hider plays on the seeker.', icon: 'shield' },
+  cleanse: { name: 'Clear Signal', text: 'Removes every curse active on the seeker right now.', icon: 'sparkles' },
+  compass: { name: 'Compass', text: 'Shows whether the hider is north, east, south or west of the seeker, and rules out the other three directions.', icon: 'compass' },
+  refund: { name: 'Time Refund', text: 'Takes 15 minutes off the seeker’s game time.', icon: 'rewind' },
 };
 
 export const SEEKER_DECK: SeekerKind[] = [

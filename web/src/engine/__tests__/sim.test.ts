@@ -3,7 +3,7 @@ import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { majorAirportsOnly, type GameData, type Station } from '../data';
 import { buildNetwork, shortestTree, journeyTo } from '../routing';
-import { newGame, ask, ride, askContext, availability, finalTime, playPower, playSplit, letterQuestions, windowSweep, migrate, POWER_UNLOCK, ENDGAME_AT, type Engine, type GameState } from '../game';
+import { newGame, ask, ride, powerBlock, askContext, availability, finalTime, playPower, playSplit, letterQuestions, windowSweep, migrate, POWER_UNLOCK, ENDGAME_AT, type Engine, type GameState } from '../game';
 import { buildQuestions } from '../questions';
 import { applyAct, finishRound, joinMatch, maskGame, newMatch, nextRound, startRound, totals, radiusFor, type Act } from '../versus';
 import { hiderPlay, tokyoStation, reachableWithin, askPhoto, photoUsed } from '../game';
@@ -46,7 +46,8 @@ function playBot(g: GameState, maxTurns = 120): GameState {
       if (score > bestScore) { bestScore = score; bestQ = q; }
     }
     // play any power card straight away (exercises every power)
-    if (g.seekerHand.length) { g = playPower(E, g, 0).state; continue; }
+    const usable = g.seekerHand.findIndex((k) => !powerBlock(g, k));
+    if (usable >= 0) { g = playPower(E, g, usable).state; continue; }
     if (bestQ && bestScore * 20 > 0.25) { g = ask(E, g, bestQ).state; continue; }
     // ride to the reachable candidate-dense station: the candidate closest to the candidates' median point
     const lat = g.candidates.map((id) => S[id].lat).sort((a, b) => a - b)[g.candidates.length >> 1];

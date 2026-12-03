@@ -1,0 +1,95 @@
+# Handover: Daily Ticket: Hide and Seek in Japan
+
+Read this first in a new session. It covers where everything lives, how to build, test and deploy, how the game is put together, and the working agreements with the owner (Dean).
+
+## Where things live
+
+| What | Where |
+|---|---|
+| Source code | `github.com/Deanishes/hideandseekjapan`, branch **`source`** (this branch). Work and commit here. |
+| Live site | Same repo, branch **`main`**: only the built site plus `CNAME` (`hideandseekjapan.com`) and `.nojekyll`. GitHub Pages deploys it. Never edit `main` by hand: `tools/deploy.sh` writes it. |
+| Temporary mirror | `github.com/Deanishes/dcc-site`, folder **`hide-and-seek-japan/` only**. Kept in sync until the custom domain has working HTTPS. **Never touch anything else in dcc-site** (for example `/kakurenbo/` and the rest of that site). |
+| Licence | MIT, © 2026 Dean Cook (`LICENSE`, also copied into the built site). |
+
+## Setting up a fresh session
+
+```sh
+git clone -b source https://github.com/Deanishes/hideandseekjapan
+git clone https://github.com/Deanishes/dcc-site          # only needed to update the mirror; put it next to the first clone
+cd hideandseekjapan/web && npm ci && npm run build && npx vitest run
+```
+
+Chromium and Playwright are preinstalled in Claude Code cloud sessions (`require('playwright')` works anywhere). Don't install another Playwright.
+
+## Build, test, deploy
+
+1. **Type-check and build:** `cd web && npx tsc --noEmit -p . && npx vite build`. Vite's `base` is `./`, so the same build works at the domain root and in the dcc-site subfolder.
+2. **Unit tests:** `cd web && npx vitest run`. Expect 21 tests, including a 12-game bot balance run of about 15 s.
+3. **Browser tests:** `tools/e2e/run-all.sh`. It starts `vite preview` on :4173 and the local MQTT relay on :8883 (`tools/relay`, run `npm ci` there once) if they aren't running, then drives the real app.
+   - Coverage: home, Info, Feedback, notes, the countdown in normal and reduced motion, a 1v1 match, who-hides-first, a 3-player group match (confirm votes, keep-a-card, hand-full, card pop-ups, tutorial) and shared group notes.
+   - Screenshots land in `tools/e2e/shots/`, which is git-ignored. Look at them. Multiplayer tests use `?broker=ws://localhost:8883` so they never touch public relays.
+4. **Deploy:** `DCC_DIR=../dcc-site tools/deploy.sh "Plain summary of the change"`.
+   - It commits and pushes `source`, then copies `web/dist` to `main` (keeping CNAME and .nojekyll). It finishes by replacing only `dcc-site/hide-and-seek-japan/` and pushing that.
+   - `DRY_RUN=1` skips the pushes. `COMMIT_TRAILER` appends attribution lines.
+   - Afterwards, wait for both Pages builds: run `gh run list -L 1` in each repo until it reads `completed success`.
+
+## Working agreements with Dean
+
+- **Don't push while Dean is mid-game.** Pushing redeploys the live site. When Dean says they're playing, build and test locally and deploy only when told.
+- **Keep Dean's prompts out of the public repo.** No `.claude/` folder, no prompt text in files. Commit messages summarise the change and never quote the request.
+- **Never put model names or identifiers in commits, code or files.**
+- **No pull requests** unless asked.
+- Keep the owner's email private.
+- Dean playtests and sends numbered QA lists. Do every item, then report each one with any interpretation made, for example a number chosen.
+- Dean likes to see the result. Check changes with screenshots at phone (390 px) and desktop width, and look at them before deploying.
+- **Design system:** respect reduced motion and keep added weight small (no images or fonts for effects).
+  - Colour tokens are in `web/src/styles.css`: `--hl` #e4f222 (signal yellow), `--ink` #0c0a08, `--obsidian` #1a1919, `--paper`, `--bone`, `--ash`, `--hairline`, `--line-strong`.
+  - Type is Inter 400 only. There are no shadows.
+- After a deploy, remind Dean that open tabs keep the old version until a hard refresh (Ctrl/Cmd+Shift+R). Every multiplayer player should refresh before the next match.
+
+## Open items
+
+- **HTTPS on hideandseekjapan.com.**
+  - DNS at Squarespace is correct: 4 GitHub A records, `www` CNAME to `deanishes.github.io`, no CAA.
+  - On 3 Dec 2026 GitHub showed "DNS Check in Progress", with the certificate requested. Dean must tick **Enforce HTTPS** in the repo's Settings → Pages once it's available.
+  - If it stays stuck, verify the domain at the account level (GitHub Settings → Pages → Add a domain → TXT record at Squarespace), then remove and re-add the custom domain.
+  - The sandbox's network can't reach the domain or the Pages API. Ask Dean for screenshots.
+- **dcc-site mirror:** keep updating it on every deploy until HTTPS works on the domain, then ask Dean whether to stop.
+
+## How the game works (code map)
+
+`web/src/engine` holds the pure logic, all unit-tested. `web/src/ui` holds React 18, MapLibre GL and plain CSS.
+
+- **`engine/game.ts`:** game state (`GameState`), `newGame`, `ask`, `ride`, `askPhoto`, `playPower`, `playSplit`, `giveUp`. The hider side is `drawCards`, `hiderPlay`, `hiderKeep` (index -1 keeps none), `hiderDiscard`, `cardBlock` and `powerBlock` (why a card can't be played right now; the UI greys those out). It also has `bonusMinutes` and `finalTime`, and `migrate` for old saves.
+- **`engine/cards.ts`:** hider deck, seeker powers and their texts. Card texts are written in the third person ("the seeker", "the hider"), never "you".
+- **Time bonus:** every question adds `ASK_BONUS` (5 min) per card it draws to `g.qBonus`. That total is added to the final time and shown as the **Added Time Bonus** tile pinned at the right of the hider's Cards row. There are no bonus cards in the deck any more; `bonus5/10/20/15/30/60` remain only so old saves load.
+- **Drawing:** a question draws 1–3 cards (`q.draws`); one more comes each game hour in multiplayer.
+  - A human hider keeps one card of a multi-card draw (`g.picks` queue, "Pick a card to keep", or "Don't keep any of these").
+  - The hand limit is 6. Over the limit, a "use or discard" modal appears.
+  - The computer hider (daily and practice) keeps the best card itself.
+- **`engine/questions.ts`:** question catalogue. The station-name questions cost 60 min (`NAME_COST`).
+- **`engine/versus.ts`:** multiplayer match state, `newMatch`, `joinMatch`, `startGroup`, `nextRound`, `finishRound`, `maskGame` (the copy seekers see: no hiding spot, no hand contents) and `turnLabel`.
+  - **Modes:** 1v1 (`duel`) and Group play (`group`, up to 8; seekers are one team and every move needs team confirmation within 10 s).
+  - **Rounds:** chosen as 1–3 rounds, where every player hides once per round. Internally `rounds` counts single hides.
+  - **First hider:** `first` is host, guest or random in 1v1; in group play the host picks a player or Random in the lobby.
+  - **Reach:** 3 h 30 from Tokyo in round 1, then 4 h 30 from each last hiding spot (`radiusFor`).
+  - The next round auto-starts on the next hider's device after 8 s.
+- **`net.ts`:** a room over public MQTT brokers via WSS (shiftr, EMQX, HiveMQ, Mosquitto). The `state` topic is retained; acts are de-duplicated by id. The hider's device is the referee and the only writer (`writerOf`).
+- **UI**
+  - `ui/Home.tsx`: the ticket home page, with Info and Feedback dialogs.
+  - `ui/Game.tsx`: the seeker screen, used for solo play and multiplayer seeking.
+  - `ui/Versus.tsx`: multiplayer setup, lobby, hider pick, the hider's live view (`HiderView`) and scores.
+  - `ui/MapView.tsx`: MapLibre. `youColor` and `spotColor` are the player colours.
+  - `ui/Notes.tsx`: map notes, shared between group seekers and wiped at round end.
+  - `ui/Tutorial.tsx`: the how-to-play cards above the dock. "Hide tutorial" is stored in localStorage; the Tutorial button under Note replays them.
+  - `ui/CardPop.tsx`: the animated card in the centre of the screen when a power, curse, block or veto is played.
+  - `ui/Countdown.tsx`: the "Game starts in 5" departure-board intro (split-flap, shinkansen, line-art skyline). Pure CSS and SVG; a reduced-motion path is in `styles.css` under `.cd`.
+  - `ui/sound.tsx`: synthesised Web Audio effects (card flick, arrival chime) and the Sound on/off toggle, stored in localStorage as `hsj:sound`.
+  - `ui/Colors.tsx`: the player colour palette.
+- **localStorage keys:**
+  - `hsj:me`: the player's id, name and colour.
+  - `hsj:vs:<code>` and `hsj:vs:<code>:priv:<round>`: multiplayer state.
+  - `hsj:notes:<key>`: map notes.
+  - `hsj:tutorial:hidden` and `hsj:tutorial:hider:hidden`: the "Hide tutorial" choice.
+  - `hsj:sound`: sound on or off.
+- **Data:** `web/public/data/*` (stations, lines, rail, prefectures) is generated by `pipeline/` from MLIT open data (sources are listed in the Info dialog and README). It's already committed, so you don't need to rerun the pipeline.

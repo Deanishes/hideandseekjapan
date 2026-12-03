@@ -1,8 +1,8 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
-import { CARD_INFO, HAND_LIMIT, SEEKER_INFO, type CardKind } from '../engine/cards';
+import { ASK_BONUS, CARD_INFO, HAND_LIMIT, SEEKER_INFO, type CardKind } from '../engine/cards';
 import { fmtTime, stDist, fmtKm } from '../engine/data';
 import { fetchPhoto } from '../engine/photo';
-import { PHOTO_INFO, askContext, askPhoto, cardBonus, hiderDiscard, hiderKeep, hiderPlay, letterQuestions, reachableWithin, type Engine, type GameState } from '../engine/game';
+import { PHOTO_INFO, askContext, askPhoto, cardBonus, cardBlock, hiderDiscard, hiderKeep, hiderPlay, letterQuestions, reachableWithin, type Engine, type GameState } from '../engine/game';
 import { buildQuestions } from '../engine/questions';
 import type { Category } from '../engine/questions';
 import { journeyTo, shortestTree } from '../engine/routing';
@@ -16,6 +16,7 @@ import Icon from './Icon';
 import MapView, { type RideAnim } from './MapView';
 import { clearRoomNotes, useMapNotes } from './Notes';
 import { useCardPops } from './CardPop';
+import { SoundToggle, playArrive } from './sound';
 import { useTutorial } from './Tutorial';
 import Countdown from './Countdown';
 import { ColorPicker, Dot, colorOf } from './Colors';
@@ -713,9 +714,9 @@ function Setup({ self, onSelf, onCreate, onJoin, onExit }: { self: Player; onSel
               <li><span className="ic"><Icon name="hide" size={16} /></span><span><b>Hide</b>Round 1 starts at Tokyo Station. The hider picks any station within 3 h 30 by train; after that, each new hider has 4 h 30 from the last hiding spot. The {mode === 'duel' ? 'seeker knows' : 'seekers know'} that radius, nothing more.</span></li>
               <li><span className="ic"><Icon name="search" size={16} /></span><span><b>Seek</b>The seeker asks questions and rides trains, exactly like the daily hunt. The hider’s device answers automatically and truthfully.</span></li>
               <li><span className="ic"><Icon name="eye" size={16} /></span><span><b>Watch</b>The hider sees the seeker live: where they are, how far away by train, what they have ruled out.</span></li>
-              <li><span className="ic"><Icon name="curse" size={16} /></span><span><b>Fight back</b>Every question draws 1 to 3 cards and the hider keeps one; one more comes every game hour. Play them when you like: Cancelled train, Signal failure, Amnesia on a category of your choice, an armed Veto, or hold Added Time Bonus cards (+15, +30, +60 min). The hand holds {HAND_LIMIT} cards: draw one more and you choose which to use or discard.</span></li>
+              <li><span className="ic"><Icon name="curse" size={16} /></span><span><b>Fight back</b>Every question draws 1 to 3 cards and the hider keeps one; one more comes every game hour. The hider keeps one card of each draw (or none) and plays them any time: Cancelled train, Signal failure, Amnesia on a category of the hider’s choice, or an armed Veto. The hand holds {HAND_LIMIT} cards; over that, the hider uses or discards one.</span></li>
               <li><span className="ic"><Icon name="ride" size={16} /></span><span><b>{mode === 'duel' ? 'Swap' : 'Take turns'}</b>Once found, {mode === 'duel' ? 'the seeker hides next' : 'the next player in the group hides'}, starting from the spot just found, with 4 h 30 of travel to hide.</span></li>
-              <li><span className="ic"><Icon name="flag" size={16} /></span><span><b>Win</b>Your hiding time adds up: game time to find you, plus 5 min for every card a question drew, plus Added Time Bonus cards you still hold. Longest total wins. Giving up as seeker costs a 60 min penalty.</span></li>
+              <li><span className="ic"><Icon name="flag" size={16} /></span><span><b>Win</b>Each hider’s time adds up: the game time the seekers took to find them, plus the Added Time Bonus of 5 min for every card a question drew. Longest total wins. Giving up as seeker costs a 60 min penalty.</span></li>
             </ul>
           </div>
         </div>
@@ -820,7 +821,9 @@ function HiderView({ e, match, priv, opponent, notice, status, onExit, onPlay, o
         setToast(`${opponent} rode to ${S[l.to].en}`);
         setFocus({ lat: S[l.to].lat, lon: S[l.to].lon });
         const path = journeyTo(e.net, shortestTree(e.net, l.from), l.to)?.path ?? [l.from, l.to];
-        setAnim({ path, ms: Math.max(600, ((l.minutes + (l.extra ?? 0) - (l.saved ?? 0)) / 60) * 2000), key: g.log.length });
+        const ms = Math.max(600, ((l.minutes + (l.extra ?? 0) - (l.saved ?? 0)) / 60) * 2000);
+        setAnim({ path, ms, key: g.log.length });
+        setTimeout(playArrive, ms);
       }
       else if (l.t === 'photo' && l.photo) setToast(`${opponent} asked for a photo: ${PHOTO_INFO[l.kind].name}. Sent.`);
       else if (l.t === 'power') setToast(`${opponent} used ${SEEKER_INFO[l.card].name}`);
@@ -888,9 +891,9 @@ function HiderView({ e, match, priv, opponent, notice, status, onExit, onPlay, o
               <div className="kicker"><Icon name={HIDER_ICON[card as CardKind]} size={14} />{ci.type === 'bonus' ? 'Time bonus' : ci.type === 'curse' ? 'Curse' : 'Action'}</div>
               <div className="qtext" style={{ marginBottom: 4 }}>{ci.name}</div>
               <p className="small muted" style={{ margin: '0 0 12px' }}>
-                {card === 'veto' ? 'Arm it now: the next question the seeker asks is refused, they pay half the cost, and that question is locked for 3 questions.' : ci.text}
-                {ci.type === 'bonus' ? ' Keep it: it adds to your hiding time when you are found.' : ''}
+                {card === 'veto' ? 'Arm it now: the seeker’s next question is refused, the seeker pays half its cost, and that question is locked for 3 questions.' : ci.text}
               </p>
+              {cardBlock(g, card as CardKind) && <div className="warn" style={{ marginBottom: 12 }}>Can’t play it now: {cardBlock(g, card as CardKind)}</div>}
             </div>
             <button className="x" onClick={() => setSel(null)} aria-label="Close"><Icon name="close" size={18} /></button>
           </div>
@@ -900,7 +903,7 @@ function HiderView({ e, match, priv, opponent, notice, status, onExit, onPlay, o
             </div>
           )}
           {ci.type !== 'bonus' && (
-            <button className="btn primary" onClick={() => { onPlay(sel!, card === 'amnesia' ? cat : undefined); setSel(null); }}>
+            <button className="btn primary" disabled={!!cardBlock(g, card as CardKind)} onClick={() => { onPlay(sel!, card === 'amnesia' ? cat : undefined); setSel(null); }}>
               <Icon name={HIDER_ICON[card as CardKind]} size={18} />{card === 'veto' ? 'Arm veto' : `Play ${ci.name}`}{card === 'amnesia' ? ` on ${AMNESIA_CATS.find((x) => x[0] === cat)?.[1]}` : ''}
             </button>
           )}
@@ -915,18 +918,19 @@ function HiderView({ e, match, priv, opponent, notice, status, onExit, onPlay, o
           <div className="confirm glass wide">
             <div className="micro">{pick.length} cards drawn{priv!.picks!.length > 1 ? ` · ${priv!.picks!.length - 1} more draw${priv!.picks!.length > 2 ? 's' : ''} waiting` : ''}</div>
             <h3 id="pk-t">Pick a card to keep</h3>
-            <p className="small muted">{opponent}’s question drew {pick.length} cards. Keep one for your hand; the others go back to the discard pile.</p>
+            <p className="small muted">{opponent}’s question drew {pick.length} cards. Keep one for the hand ({priv!.hand.length} of {HAND_LIMIT} held), or keep none. The rest go to the discard pile.</p>
             <ul className="hand-pick">
               {pick.map((c, i) => {
                 const info = CARD_INFO[c];
                 return (
                   <li key={i}>
-                    <span className="hp-name"><Icon name={HIDER_ICON[c]} size={18} /><span><b>{info.name}</b><span className="small muted">{info.type === 'bonus' ? `+${info.minutes} min to your hiding time if you still hold it when found` : info.text}</span></span></span>
+                    <span className="hp-name"><Icon name={HIDER_ICON[c]} size={18} /><span><b>{info.name}</b><span className="small muted">{info.type === 'bonus' ? `Adds ${info.minutes} min to the hider’s time` : info.text}</span></span></span>
                     <span className="hp-act"><button className="btn sm primary" onClick={() => onKeep(i)}>Keep</button></span>
                   </li>
                 );
               })}
             </ul>
+            <div className="row"><button className="btn ghost" onClick={() => onKeep(-1)}><Icon name="close" size={16} />Don’t keep any of these</button></div>
           </div>
         </div>
       )}
@@ -936,15 +940,15 @@ function HiderView({ e, match, priv, opponent, notice, status, onExit, onPlay, o
           <div className="confirm glass wide">
             <div className="micro">Hand full · {priv.hand.length} of {HAND_LIMIT}</div>
             <h3 id="hf-t">Which will you use or discard?</h3>
-            <p className="small muted">You can hold {HAND_LIMIT} cards. Use or discard {over === 1 ? 'one' : over} to carry on.</p>
+            <p className="small muted">The hand holds {HAND_LIMIT} cards. Use or discard {over === 1 ? 'one' : over} to carry on.</p>
             <ul className="hand-pick">
               {priv.hand.map((c, i) => {
                 const info = CARD_INFO[c];
                 return (
                   <li key={i}>
-                    <span className="hp-name"><Icon name={HIDER_ICON[c]} size={18} /><span><b>{info.name}</b><span className="small muted">{info.type === 'bonus' ? `+${info.minutes} min to your hiding time` : info.text}</span></span></span>
+                    <span className="hp-name"><Icon name={HIDER_ICON[c]} size={18} /><span><b>{info.name}</b><span className="small muted">{info.type === 'bonus' ? `Adds ${info.minutes} min to the hider’s time` : cardBlock(priv, c) ? `${info.text} Can’t play now: ${cardBlock(priv, c)}` : info.text}</span></span></span>
                     <span className="hp-act">
-                      {info.type !== 'bonus' && (c === 'amnesia' && overCat === i ? (
+                      {info.type !== 'bonus' && !cardBlock(priv, c) && (c === 'amnesia' && overCat === i ? (
                         <span className="cats">{AMNESIA_CATS.map(([k, l]) => <button key={k} className="cat" onClick={() => { onPlay(i, k); setOverCat(null); }}>{l}</button>)}</span>
                       ) : (
                         <button className="btn sm primary" onClick={() => (c === 'amnesia' ? setOverCat(i) : onPlay(i))}>Use</button>
@@ -971,22 +975,30 @@ function HiderView({ e, match, priv, opponent, notice, status, onExit, onPlay, o
         <div className="dock-body">
           {tab === 'cards' && (
             <div className="strip">
-              {g.hand.length === 0 && <div className="empty">No cards yet. You draw them when {opponent} asks questions, and one every game hour.</div>}
+              {g.hand.length === 0 && <div className="empty">No cards yet. The hider draws them when {opponent} asks questions, and one every game hour.</div>}
               {g.hand.map((c, i) => {
                 const info = CARD_INFO[c];
                 return (
-                  <button key={i} className={'tile hcard ' + info.type} aria-pressed={sel === i} onClick={() => setSel(sel === i ? null : i)}>
+                  <button key={i} className={'tile hcard ' + info.type + (cardBlock(g, c) ? ' dim off' : '')} aria-pressed={sel === i} title={cardBlock(g, c) ?? undefined} onClick={() => setSel(sel === i ? null : i)}>
                     <span className="row" style={{ gap: 8 }}><Icon name={HIDER_ICON[c]} size={20} /><span className="t-title">{info.name}</span></span>
-                    <span className="why" style={{ display: '-webkit-box', WebkitLineClamp: 2, WebkitBoxOrient: 'vertical', overflow: 'hidden' }}>{info.type === 'bonus' ? `+${info.minutes} min to your hiding time` : info.text}</span>
+                    <span className="why" style={{ display: '-webkit-box', WebkitLineClamp: 2, WebkitBoxOrient: 'vertical', overflow: 'hidden' }}>{info.type === 'bonus' ? `Adds ${info.minutes} min to the hider’s time` : info.text}</span>
                   </button>
                 );
               })}
+              {priv && (
+                <div className="tile tbonus" role="status" aria-label={`Added time bonus: ${bonusOf(priv)} minutes`}>
+                  <span className="row" style={{ gap: 8 }}><Icon name="bonus" size={20} /><span className="t-title">Added Time Bonus</span></span>
+                  <span className="tb-val">+{bonusOf(priv)} min</span>
+                  <span className="why" title={`${ASK_BONUS} min for every card a question draws`}>Added when the hider is found</span>
+                </div>
+              )}
             </div>
           )}
           {tab === 'activity' && (
             <div className="logscroll">
               <div className="row" style={{ marginBottom: 8, gap: 6 }}>
                 {EMOTES.map((t) => <button key={t} className="btn sm" onClick={() => onEmote(t)}>{t}</button>)}
+                <SoundToggle />
               </div>
               {priv && <p className="small muted" style={{ margin: '0 0 8px' }}>Time bonus so far: +{bonusOf(priv)} min ({priv.qBonus ?? 0} from questions, {cardBonus(priv)} from cards in hand).</p>}
               <Log g={g} e={e} />

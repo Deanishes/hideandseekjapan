@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { joinMatch, keptHand, nextRound, seekerOf, seekersOf, startGroup, finishRound, leaders, type Match } from '../versus';
-import { hiderKeep, bonusMinutes, type GameState } from '../game';
+import { cardBlock, hiderKeep, bonusMinutes, powerBlock, type GameState } from '../game';
+import { DECK } from '../cards';
 import { pickFirst, radiusFor, turnLabel } from '../versus';
 
 const base = (mode: 'duel' | 'group'): Match => ({
@@ -67,5 +68,20 @@ describe('multiplayer', () => {
     expect(startGroup(g, 2)!.hider).toBe(2);
     expect(startGroup(g, 'random', () => 0.5)!.hider).toBe(1);
     expect(pickFirst(3, 7)).toBe(0);
+  });
+
+  it('keep none, no bonus cards in the deck, and unplayable cards are flagged', () => {
+    const g = { hand: ['veto'], discard: [], picks: [['signal', 'amnesia']], qBonus: 10, curse: 'cancelled', vetoArmed: true, amnesia: null, qCount: 0,
+      effects: { express: false, freeAsk: false, shield: true }, endgame: false } as unknown as GameState;
+    const n = hiderKeep(g, -1);
+    expect(n.hand).toEqual(['veto']);
+    expect(n.discard).toEqual(['signal', 'amnesia']);
+    expect(DECK.some((c) => c.startsWith('bonus'))).toBe(false);
+    expect(cardBlock(g, 'signal')).toMatch(/already waiting/);
+    expect(cardBlock(g, 'veto')).toMatch(/already armed/);
+    expect(cardBlock(g, 'amnesia')).toBeNull();
+    expect(powerBlock(g, 'shield')).toMatch(/already up/);
+    expect(powerBlock(g, 'cleanse')).toBeNull();
+    expect(powerBlock({ ...g, curse: null }, 'cleanse')).toMatch(/No curse/);
   });
 });
