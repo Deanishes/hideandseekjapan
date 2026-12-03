@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
+import { playDepart, playTick } from './sound';
 
 const SECONDS = 5;
 
@@ -31,6 +32,8 @@ export default function Countdown({ from, fromJa, onDone }: { from: string; from
     const t = setInterval(() => setC((x) => (x.n > 0 ? { n: x.n - 1, prev: x.n } : x)), 1000);
     return () => clearInterval(t);
   }, []);
+  // a tick for every number, the departure bell at 出発
+  useEffect(() => { if (n > 0) playTick(n === 1); else playDepart(); }, [n]);
   useEffect(() => {
     if (n > 0) return;
     const a = setTimeout(() => setLeaving(true), 700);

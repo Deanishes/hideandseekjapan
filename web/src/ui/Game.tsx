@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { CARD_INFO, SEEKER_INFO, cardsOffered, type CardKind, type SeekerKind } from '../engine/cards';
 import { fmtKm, fmtTime, stDist, type Station } from '../engine/data';
-import { MEDALS, MEDAL_LIMITS, MEDAL_NAME, jstDateKey, medalFor, perfectTime, type Medal,
+import { MEDALS, MEDAL_LIMITS, MEDAL_NAME, SOLO_TURN_PENALTY, SOLO_TURN_SECONDS, jstDateKey, turnTimeout, medalFor, perfectTime, type Medal,
   ask, askContext, askPhoto, availability, bonusMinutes, cardBonus, powerBlock, dailyNumber, finalTime, giveUp, letterQuestions, photoUsed, playPower, playSplit, preview, questionCost,
   lineRidesUsed, ride, rideMinutes, splitPlan, thermoUsed, windowSweep, ENDGAME_AT, PHOTO_COST, PHOTO_INFO, PHOTO_KINDS, POWER_UNLOCK,
   type Engine, type GameState, type LogEntry, type Photo, type PhotoKind,
@@ -17,7 +17,7 @@ import { shareImage, shareInfo, shareText } from './share';
 import Icon from './Icon';
 import { useActivity } from './Activity';
 import { useCardPops } from './CardPop';
-import { SoundToggle, playArrive } from './sound';
+import { SoundToggle, playAnswer, playArrive, playFinal, playFound, playGiveUp, playReward, playTick, playTimeout, playTrain } from './sound';
 import { useTutorial } from './Tutorial';
 import { myColor } from './Colors';
 import { useSettings, type PlayersPanel } from './Settings';
@@ -297,6 +297,9 @@ export default function Game({ engine: E, initial, slot, onExit, onNewPractice, 
   // ---------------------------------------------------------------- reactions: everything the UI shows after an
   // action is read from the new log entries, so it works the same for local play and for 1v1 (state from the network)
   const prev = useRef<GameState>(initial);
+  const stopTrain = useRef<() => void>(() => {});
+  const ridingUntil = useRef(0);
+  useEffect(() => () => stopTrain.current(), []);
   useEffect(() => {
     const p = prev.current;
     prev.current = g;
@@ -304,17 +307,22 @@ export default function Game({ engine: E, initial, slot, onExit, onNewPractice, 
     const fresh = g.log.slice(p.log.length);
     const explainItems: Explain[] = [];
     let toastMsg: { text: string; good?: boolean } | null = null;
+    // the ride's own sounds (train, then a chime or the fanfare) take care of a find
+    const rode = fresh.some((f) => f.t === 'ride');
     for (const l of fresh) {
       if (l.t === 'ask') {
+        playAnswer(l.raw === 'y' ? 'yes' : 'no');
         setAnswer({
           title: l.text, a: l.answer, cls: l.raw === 'y' ? 'yes' : 'no',
           sub: l.removed ? `${l.removed.toLocaleString('en')} stations ruled out · ${l.left.toLocaleString('en')} still possible` : 'No station ruled out',
           rewards: [], lost: 0,
         });
       } else if (l.t === 'veto') {
+        playAnswer('veto');
         setAnswer({ title: l.text, a: 'Vetoed', cls: 'veto', sub: `The hider refuses to answer. You pay ${l.cost} min and can ask this again after 3 questions.`, rewards: [], lost: 0 });
       } else if (l.t === 'photo') {
         if (l.photo) {
+          playAnswer('photo');
           setAnswer({
             title: PHOTO_INFO[l.kind].ask, a: PHOTO_INFO[l.kind].name, cls: 'photo', photo: l.photo,
             sub: l.photo.km != null ? `This is ${l.photo.km < 1 ? `${Math.round(l.photo.km * 1000)} m` : `${l.photo.km} km`} from the hiding spot.` : 'No station ruled out: look for clues.',
@@ -324,13 +332,17 @@ export default function Game({ engine: E, initial, slot, onExit, onNewPractice, 
           toastMsg = { text: `No photo for “${PHOTO_INFO[l.kind].name}” near this spot. No time charged; try another.` };
         }
       } else if (l.t === 'reward' && l.unlock && !g.endgame) {
+        playReward();
         toastMsg = { text: `Powers unlocked below ${POWER_UNLOCK} stations: you get ${l.cards.map((c) => SEEKER_INFO[c].name).join(', ')}!`, good: true };
         for (const c of l.cards) explainItems.push({ kind: 'power', card: c });
       } else if (l.t === 'reward') {
+        if (l.cards.length) setTimeout(playReward, 350);
         setAnswer((a) => (a ? { ...a, rewards: l.cards, lost: l.lost } : a));
         for (const c of l.cards) explainItems.push({ kind: 'power', card: c });
-      } else if (l.t === 'timeout' && remote) {
-        toastMsg = { text: `Turn timer ran out: +${l.minutes % 60 ? fmtTime(l.minutes) : `${l.minutes / 60} h`} to ${remote.opponent}’s time.` };
+      } else if (l.t === 'timeout') {
+        playTimeout();
+        const h = l.minutes % 60 ? fmtTime(l.minutes) : `${l.minutes / 60} h`;
+        toastMsg = { text: remote ? `Turn timer ran out: +${h} to ${remote.opponent}’s time.` : `Turn timer ran out: +${h} on your time. A new turn starts.` };
       } else if (l.t === 'shift' && remote) {
         toastMsg = { text: `Another hour gone: ${remote.opponent} draws a card.` };
       } else if (l.t === 'ride') {
@@ -343,8 +355,12 @@ export default function Game({ engine: E, initial, slot, onExit, onNewPractice, 
         setFocus({ lat: (Math.min(...la) + Math.max(...la)) / 2, lon: (Math.min(...lo) + Math.max(...lo)) / 2, zoom: Math.max(4, Math.min(12, Math.log2(360 / span) - 1)) });
         const ms = Math.max(600, ((l.minutes + (l.extra ?? 0) - (l.saved ?? 0)) / 60) * 2000);
         setAnim({ path, ms, key: g.log.length });
+        stopTrain.current();
+        stopTrain.current = playTrain(ms);
+        ridingUntil.current = Date.now() + ms;
         const chime = chimeFor(E, l.to, l.legs);
-        setTimeout(() => playArrive(chime), ms);
+        const found = fresh.some((f) => f.t === 'found');
+        setTimeout(() => (found ? playFound() : playArrive(chime)), ms);
         if (g.status === 'playing') {
           const bits = [`${S[l.to].en}: nobody here`];
           if (l.swept) bits.push(`${l.swept} more ruled out from the window`);
@@ -360,9 +376,12 @@ export default function Game({ engine: E, initial, slot, onExit, onNewPractice, 
         setFinalSub('window');
         toastMsg = { text: `Split: ${l.text}. ${l.removed} stations ruled out.`, good: true };
       } else if (l.t === 'endgame' && g.status === 'playing') {
+        setTimeout(playFinal, rode ? 1200 : 0);
         setFinalIntro(true);
         setTab('final');
       } else if (l.t === 'found' || l.t === 'giveup') {
+        if (l.t === 'giveup') playGiveUp();
+        else if (!rode) playFound();
         finish(g);
       }
     }
@@ -488,6 +507,47 @@ export default function Game({ engine: E, initial, slot, onExit, onNewPractice, 
       team.ping(lat, lon);
     },
   } : {};
+  // ---------------------------------------------------------------- single player: the turn timer
+  // SOLO_TURN_SECONDS of real time per move; running out adds SOLO_TURN_PENALTY minutes and starts a new turn.
+  // It waits while something covers the map (pop-ups, settings, the countdown, a ride on its way) or the page is hidden,
+  // and it is saved, so a reload carries on where it was.
+  const turnKey = slot ? `hsj:turn:${slot}` : null;
+  const [turnLeft, setTurnLeft] = useState<number>(() => {
+    try {
+      const t = turnKey ? JSON.parse(localStorage.getItem(turnKey) ?? 'null') : null;
+      if (t && t.seed === initial.seedKey && t.len === initial.log.length && t.left > 0 && t.left <= SOLO_TURN_SECONDS) return t.left;
+    } catch { /* new turn */ }
+    return SOLO_TURN_SECONDS;
+  });
+  const turnLen = useRef(g.log.length);
+  if (turnLen.current !== g.log.length) { turnLen.current = g.log.length; if (turnLeft !== SOLO_TURN_SECONDS) setTurnLeft(SOLO_TURN_SECONDS); }
+  const soloTimer = !remote && !ended;
+  const turnPaused = intro || showEnd || explain.length > 0 || finalIntro || pops.open || spotted != null || settings.open || photoBusy || tut.open;
+  const leftRef = useRef(turnLeft);
+  leftRef.current = turnLeft;
+  const pausedRef = useRef(turnPaused);
+  pausedRef.current = turnPaused;
+  useEffect(() => {
+    if (!soloTimer) return;
+    const t = setInterval(() => {
+      if (pausedRef.current || document.visibilityState === 'hidden' || Date.now() < ridingUntil.current) return;
+      const n = leftRef.current - 1;
+      if (n > 0) {
+        if (n <= 10) playTick(n <= 3);
+        setTurnLeft(n);
+      } else {
+        setTurnLeft(SOLO_TURN_SECONDS);
+        setG((cur) => (cur.status === 'playing' ? turnTimeout(cur, SOLO_TURN_PENALTY) : cur));
+      }
+    }, 1000);
+    return () => clearInterval(t);
+  }, [soloTimer]);
+  useEffect(() => {
+    if (!turnKey || !soloTimer) return;
+    try { localStorage.setItem(turnKey, JSON.stringify({ seed: g.seedKey, len: g.log.length, left: turnLeft })); } catch { /* ignore */ }
+  }, [turnLeft, g.log.length]);  // eslint-disable-line react-hooks/exhaustive-deps
+  const soloTurn = soloTimer ? { left: turnLeft, paused: false } : null;
+
   const activity = useActivity('Activity', `${g.log.filter((l) => l.t === 'ask').length} questions · ${g.log.filter((l) => l.t === 'ride').length} rides · ${fmtTime(g.time)}`, () => (
     <>
       <div className="row act-tools">
@@ -521,6 +581,7 @@ export default function Game({ engine: E, initial, slot, onExit, onNewPractice, 
         <div className="sep" />
         <div className="stat"><b className="red">{g.candidates.length.toLocaleString('en')}</b><span>Possible</span></div>
         {remote?.turn && <><div className="sep" /><TurnClock turn={remote.turn} label="Your turn" /></>}
+        {soloTurn && <><div className="sep" /><TurnClock turn={soloTurn} label="Your turn" /></>}
         <div className="spacer" />
         {remote && <span className="role-pill" title={`You are seeking ${remote.opponent}`}><Icon name="search" size={14} /><span className="lbl">Seeking {remote.opponent}</span></span>}
         <div className="chips">
@@ -1052,7 +1113,7 @@ export function Log({ g, e, large }: { g: GameState; e: Engine; large?: boolean 
           case 'draw': return null;
           case 'found': return <li key={i} className="ride"><span className="tm">{fmtTime(l.time)}</span><span><b>Found!</b> The hider was at {S[l.at].en}.</span></li>;
           case 'giveup': return <li key={i} className="bad"><span className="tm">{fmtTime(l.time)}</span><span>Gave up.</span></li>;
-          case 'timeout': return <li key={i} className="bad"><span className="tm">{fmtTime(l.time)}</span><span>Turn timer ran out: <b>+{l.minutes % 60 ? fmtTime(l.minutes) : `${l.minutes / 60} h`}</b> to the hider’s time.</span></li>;
+          case 'timeout': return <li key={i} className="bad"><span className="tm">{fmtTime(l.time)}</span><span>Turn timer ran out: <b>+{l.minutes % 60 ? fmtTime(l.minutes) : `${l.minutes / 60} h`}</b> to {g.mode === 'versus' ? 'the hider’s' : 'your'} time.</span></li>;
         }
       })}
     </ul>

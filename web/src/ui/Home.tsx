@@ -28,6 +28,7 @@ const HOW: [string, string, string][] = [
   ['cards', 'Earn powers', 'Below 800 stations left you get a free power, and every question that rules out 25% or more of the rest earns another.'],
   ['curse', 'The hider fights back', 'Every question adds a small time bonus to the final time, and the hider picks one of 2 or 3 cards: curses like Cancelled train and Amnesia, or a Veto.'],
   ['target', 'Final Approach', 'At 30 stations left, rides rule out every station you pass, first-letter questions unlock and you get one free Split. Powers are locked from then on.'],
+  ['clock', 'Turn timer', 'Alone, each move has 3 minutes of real time. Let it run out and 1 hour goes on your time, then a new turn starts. It waits while a card or menu is open.'],
   ['flag', 'Find them', 'Arrive at the hiding station to win. Your score is the game time used: lower is better.'],
 ];
 

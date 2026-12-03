@@ -17,7 +17,7 @@ import { useActivity } from './Activity';
 import MapView, { type RideAnim } from './MapView';
 import { clearRoomNotes, useMapNotes } from './Notes';
 import { useCardPops } from './CardPop';
-import { SoundToggle, playArrive, playEmote } from './sound';
+import { SoundToggle, playArrive, playEmote, playTrain } from './sound';
 import { useSettings, type PlayersPanel } from './Settings';
 import { PING_MS, type TeamPing } from './MapView';
 import { useTutorial } from './Tutorial';
@@ -974,6 +974,8 @@ function HiderView({ e, match, priv, opponent, notice, status, onExit, onPlay, o
   const heat = priv ? tree.time[priv.hide] : NaN;
   const trail = useMemo(() => [g.start, ...g.log.filter((l) => l.t === 'ride').map((l) => (l as { to: number }).to)], [g]);
   const prevLen = useRef(g.log.length);
+  const stopTrain = useRef<() => void>(() => {});
+  useEffect(() => () => stopTrain.current(), []);
   useEffect(() => {
     const fresh = g.log.slice(prevLen.current);
     prevLen.current = g.log.length;
@@ -986,6 +988,8 @@ function HiderView({ e, match, priv, opponent, notice, status, onExit, onPlay, o
         const path = journeyTo(e.net, shortestTree(e.net, l.from), l.to)?.path ?? [l.from, l.to];
         const ms = Math.max(600, ((l.minutes + (l.extra ?? 0) - (l.saved ?? 0)) / 60) * 2000);
         setAnim({ path, ms, key: g.log.length });
+        stopTrain.current();
+        stopTrain.current = playTrain(ms);
         const chime = chimeFor(e, l.to, l.legs);
         setTimeout(() => playArrive(chime), ms);
       }

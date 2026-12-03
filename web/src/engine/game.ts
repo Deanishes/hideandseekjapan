@@ -704,7 +704,17 @@ export function giveUp(g0: GameState): GameState {
   return g;
 }
 
-/** multiplayer: the seekers let the turn timer run out: the penalty goes on the game time (the hider's score) */
+/** browser tests only: ?turn=N shortens the turn timers, and only on localhost (so nobody can use it to farm penalties) */
+export function testTurnSeconds(): number | null {
+  if (typeof location === 'undefined' || !/^(localhost|127\.0\.0\.1)$/.test(location.hostname)) return null;
+  const v = Number(new URLSearchParams(location.search).get('turn'));
+  return v >= 5 && v < 300 ? v : null;
+}
+/** single player: real seconds for each move; running out adds SOLO_TURN_PENALTY game minutes and starts a new turn */
+export const SOLO_TURN_SECONDS = testTurnSeconds() ?? 180;
+export const SOLO_TURN_PENALTY = 60;
+
+/** the seekers (or the solo player) let the turn timer run out: the penalty goes on the game time (the hider's score) */
 export function turnTimeout(g0: GameState, minutes: number): GameState {
   if (g0.status !== 'playing') return g0;
   const g: GameState = structuredClone(g0);

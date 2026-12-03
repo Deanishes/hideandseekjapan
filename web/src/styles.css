@@ -781,3 +781,4 @@ details.howto[open] summary { border-bottom: 1px solid var(--hairline); }
 .lb-time { font-variant-numeric: tabular-nums; }
 .lb-list .medal-dot { width: 12px; height: 12px; }
 .lb-input { flex: 1; min-width: 0; height: 40px; padding: 8px 12px; border-radius: var(--r-input); border: 1px solid var(--line-strong); background: var(--paper); color: var(--ink); font: inherit; font-size: 15px; }
+.settings .set-note { margin: 0; max-width: 46ch; }

@@ -27,6 +27,7 @@ function SettingsBody({ players }: { players?: PlayersPanel }) {
       <section className="set-sec">
         <div className="micro">Sound</div>
         <SoundToggle />
+        <p className="small muted set-note">One switch for every game sound: the train on rides, station chimes, the start countdown, answers, cards, the turn timer and the end of a hunt.</p>
       </section>
       {players && (
         <section className="set-sec">

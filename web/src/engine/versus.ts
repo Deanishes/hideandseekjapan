@@ -7,6 +7,7 @@ import { CARD_INFO, HAND_LIMIT, cardValue, type CardKind } from './cards';
 import {
   ask, availability, askContext, giveUp, letterQuestions, newVersusGame, playPower, playSplit, ride,
   tokyoStation, type Engine, type GameState, type PhotoKind,
+  testTurnSeconds,
 } from './game';
 import { buildQuestions } from './questions';
 import { journeyTo, shortestTree } from './routing';
@@ -92,12 +93,6 @@ export const LATER_RADIUS = 270; // 4 h 30 from every hiding spot after the firs
 export const GIVEUP_PENALTY = 60;
 /** the seekers have this long (real time) for each move; running out adds TURN_PENALTY game minutes */
 export const TURN_SECONDS = testTurnSeconds() ?? 300;
-/** browser tests only: ?turn=N shortens the timer, and only on localhost (so nobody can use it to farm penalties) */
-function testTurnSeconds(): number | null {
-  if (typeof location === 'undefined' || !/^(localhost|127\.0\.0\.1)$/.test(location.hostname)) return null;
-  const v = Number(new URLSearchParams(location.search).get('turn'));
-  return v >= 5 && v < 300 ? v : null;
-}
 export const TURN_PENALTY = 60;
 export const EMOTES = ['Getting warmer?', 'Nice try', 'Tick tock', 'So close', 'Good luck', 'Well played'];
 /** the hider's emote bar (next to the cards): each plays an animation and a sound on the seekers' screens */
