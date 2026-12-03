@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { joinMatch, keptHand, nextRound, seekerOf, seekersOf, startGroup, finishRound, leaders, type Match } from '../versus';
 import { hiderKeep, bonusMinutes, type GameState } from '../game';
-import { radiusFor, turnLabel } from '../versus';
+import { pickFirst, radiusFor, turnLabel } from '../versus';
 
 const base = (mode: 'duel' | 'group'): Match => ({
   v: 1, code: 'ABCDE', rev: 1, by: 'a', phase: 'lobby', players: [{ id: 'a', name: 'A' }], rounds: mode === 'group' ? 2 : 2,
@@ -56,5 +56,16 @@ describe('multiplayer', () => {
     const m = { ...base('duel'), players: [{ id: 'a', name: 'A' }, { id: 'b', name: 'B' }], rounds: 4 };
     expect(turnLabel(m, 1)).toBe('Round 1 of 2 · turn 1 of 2');
     expect(turnLabel(m, 4)).toBe('Round 2 of 2 · turn 2 of 2');
+  });
+
+  it('the host chooses who hides first', () => {
+    expect(joinMatch({ ...base('duel'), first: 'guest' }, { id: 'b', name: 'B' })!.hider).toBe(1);
+    expect(joinMatch({ ...base('duel'), first: 'host' }, { id: 'b', name: 'B' })!.hider).toBe(0);
+    expect(joinMatch({ ...base('duel'), first: 'random' }, { id: 'b', name: 'B' }, () => 0.9)!.hider).toBe(1);
+    let g = joinMatch(base('group'), { id: 'b', name: 'B' })!;
+    g = joinMatch(g, { id: 'c', name: 'C' })!;
+    expect(startGroup(g, 2)!.hider).toBe(2);
+    expect(startGroup(g, 'random', () => 0.5)!.hider).toBe(1);
+    expect(pickFirst(3, 7)).toBe(0);
   });
 });

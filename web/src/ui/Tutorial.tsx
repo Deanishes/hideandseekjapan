@@ -10,7 +10,7 @@ const SEEKER: Step[] = [
   { icon: 'cards', title: 'Earn powers', text: 'Once fewer than 800 stations are left, a question that rules out a big share of them earns a power: Express Pass, Compass, Shield and more. Use them from Powers.' },
   { icon: 'curse', title: 'The hider fights back', text: 'Each question draws the hider 1 to 3 cards, and they keep one: curses that slow you down, a Veto, or an Added Time Bonus. Every question also adds 5 min per card drawn to the final time.' },
   { icon: 'target', title: 'Final Approach', text: 'With 30 stations or fewer left, the Final tab opens. Rides now sweep the stations you pass from the train window, and Split cuts the list in two.' },
-  { icon: 'note', title: 'Keep notes', text: 'Use Note on the right of the map to pin a sticky note anywhere. That’s it: good luck. You can bring this guide back from the Log tab.' },
+  { icon: 'note', title: 'Keep notes', text: 'Use Note on the right of the map to pin a sticky note anywhere. That’s it: good luck. Tap Tutorial, under Note, to see these cards again.' },
 ];
 
 const HIDER: Step[] = [
@@ -36,11 +36,16 @@ export function useTutorial(kind: 'seeker' | 'hider') {
     try { localStorage.setItem(KEY[kind], '1'); } catch { /* private mode: hidden for this game only */ }
     setOpen(false);
   };
+  /** replay the cards from the start; a "Hide tutorial" choice still holds for later games */
   const show = () => {
-    try { localStorage.removeItem(KEY[kind]); } catch { /* ignore */ }
     setI(0);
     setOpen(true);
   };
+  const button = (
+    <button className={'note-btn tut-btn glass' + (open ? ' on' : '')} aria-pressed={open} onClick={() => (open ? setOpen(false) : show())} title="Go through the how-to-play cards again">
+      <Icon name="info" size={18} /><span className="lbl">Tutorial</span>
+    </button>
+  );
   const s = steps[i];
   const last = i === steps.length - 1;
   const ui = open ? (
@@ -61,5 +66,5 @@ export function useTutorial(kind: 'seeker' | 'hider') {
       </div>
     </aside>
   ) : null;
-  return { ui, show, open };
+  return { ui, show, open, button };
 }

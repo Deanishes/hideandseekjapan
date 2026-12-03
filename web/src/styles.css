@@ -501,3 +501,67 @@ details.howto[open] summary { border-bottom: 1px solid var(--hairline); }
 .swatch:focus-visible { outline: 2px solid var(--ink); outline-offset: 3px; }
 .pdot { display: inline-block; width: 10px; height: 10px; border-radius: 50%; border: 1.5px solid var(--ink); margin-right: 6px; vertical-align: 0; flex: none; }
 @media (prefers-reduced-motion: reduce) { .swatch { transition: none; } }
+.seg.wrap { flex-wrap: wrap; }
+.seg.wrap button { flex: 1 1 auto; padding: 0 12px; display: inline-flex; align-items: center; justify-content: center; gap: 6px; }
+.seg button .pdot { margin-right: 0; }
+
+/* ---------------------------------------------------------------- "Game starts in" departure board */
+.cd { --fh: clamp(150px, 26vh, 210px); position: fixed; inset: 0; z-index: 40; display: grid; grid-template-rows: 1fr auto auto; justify-items: center; align-items: end; gap: 12px; padding: 24px 16px calc(28px + env(safe-area-inset-bottom)); background: var(--obsidian); color: var(--paper); overflow: hidden; clip-path: inset(0 0 0 0); transition: clip-path 0.45s cubic-bezier(0.7, 0, 0.84, 0); }
+.cd-board, .cd-from { animation: rise2 0.5s cubic-bezier(0.16, 1, 0.3, 1) both; }
+.cd.out { clip-path: inset(0 0 100% 0); }
+.cd-skip { position: absolute; top: max(16px, env(safe-area-inset-top)); right: 16px; min-height: 40px; padding: 0 16px; border-radius: var(--r-btn); border: 1px solid rgba(255, 255, 255, 0.28); background: transparent; color: var(--paper); font-size: 14px; }
+.cd-skip:hover { border-color: var(--paper); }
+.cd-skip:focus-visible { outline: 2px solid var(--hl); outline-offset: 2px; }
+.cd-board { align-self: center; display: flex; flex-direction: column; align-items: center; gap: 18px; }
+.cd-board h2 { margin: 0; font-size: clamp(22px, 3.4vw, 30px); font-weight: 400; letter-spacing: -0.01em; color: var(--paper); }
+.cd-flap { position: relative; display: block; width: calc(var(--fh) * 0.78); height: var(--fh); perspective: 600px; font-size: calc(var(--fh) * 0.8); line-height: 1; font-variant-numeric: tabular-nums; color: var(--ink); }
+.cd-half { position: absolute; left: 0; right: 0; height: 50%; overflow: hidden; background: var(--hl); backface-visibility: hidden; }
+.cd-half b { position: absolute; left: 0; right: 0; height: var(--fh); display: grid; place-items: center; font-weight: 400; }
+.cd-half.top { top: 0; border-radius: 12px 12px 0 0; transform-origin: 50% 100%; }
+.cd-half.bot { bottom: 0; border-radius: 0 0 12px 12px; transform-origin: 50% 0; }
+.cd-half.bot b { top: calc(var(--fh) / -2); }
+.cd-half.top::after { content: ''; position: absolute; left: 0; right: 0; bottom: 0; height: 2px; background: var(--obsidian); }
+.cd-half.rm { display: none; }
+.cd-half.top.fold { z-index: 2; animation: cd-fold 0.28s cubic-bezier(0.55, 0, 1, 0.45) both; }
+.cd-half.bot.drop { z-index: 2; animation: cd-drop 0.32s 0.26s cubic-bezier(0.16, 1, 0.3, 1) both; }
+.cd-flap::before, .cd-flap::after { content: ''; position: absolute; top: calc(50% - 7px); width: 6px; height: 14px; border-radius: 2px; background: var(--ink); z-index: 3; }
+.cd-flap::before { left: -3px; }
+.cd-flap::after { right: -3px; }
+@keyframes cd-fold { from { transform: rotateX(0); filter: brightness(1); } to { transform: rotateX(-90deg); filter: brightness(0.7); } }
+@keyframes cd-drop { from { transform: rotateX(90deg); filter: brightness(1.15); } to { transform: rotateX(0); filter: brightness(1); } }
+.cd-go { display: grid; place-items: center; height: var(--fh); font-size: calc(var(--fh) * 0.62); line-height: 1; color: var(--hl); letter-spacing: 0.04em; animation: cd-go 0.5s cubic-bezier(0.16, 1, 0.3, 1) both; }
+@keyframes cd-go { from { opacity: 0; transform: scale(0.85); filter: blur(6px); } to { opacity: 1; transform: none; filter: none; } }
+.cd-pips { display: flex; gap: 8px; }
+.cd-pips i { width: 28px; height: 4px; border-radius: 2px; background: rgba(255, 255, 255, 0.18); transition: background 0.3s ease; }
+.cd-pips i.on { background: var(--hl); }
+.cd-scene { width: min(860px, 100%); height: auto; display: block; overflow: visible; }
+.cd-sky { stroke: rgba(255, 255, 255, 0.42); stroke-width: 1.6; }
+.cd-sun { fill: var(--hl); stroke: none; opacity: 0.9; }
+.cd-rail path { stroke: rgba(255, 255, 255, 0.5); stroke-width: 2; fill: none; }
+.cd-rail .cd-sleepers { stroke-width: 6; stroke-dasharray: 2 14; stroke: rgba(255, 255, 255, 0.22); }
+.cd-rail .cd-poles { stroke-width: 42; stroke-dasharray: 2 158; stroke-dashoffset: -60; stroke: rgba(255, 255, 255, 0.16); }
+.cd-rail .cd-wire { stroke-width: 1; stroke: rgba(255, 255, 255, 0.3); }
+.cd-train { transform: translateX(-320px); animation: cd-arrive 4.8s 0.15s cubic-bezier(0.16, 1, 0.3, 1) forwards; }
+.cd-car { fill: var(--paper); }
+.cd-win { stroke: var(--ink); stroke-width: 5; stroke-dasharray: 14 6; fill: none; }
+.cd-stripe { stroke: var(--hl); stroke-width: 3; fill: none; }
+.cd-pan { stroke: rgba(255, 255, 255, 0.7); stroke-width: 1.6; fill: none; }
+.cd-trail path { stroke: var(--hl); stroke-width: 2; stroke-linecap: round; fill: none; }
+.cd-trail { animation: cd-trail 4.8s 0.15s ease-out forwards; }
+@keyframes cd-arrive { from { transform: translateX(-320px); } to { transform: translateX(var(--cd-end, 500px)); } }
+@keyframes cd-trail { 0% { opacity: 0.9; } 55% { opacity: 0.5; } 100% { opacity: 0; } }
+.cd-from { margin: 0; font-size: 14px; color: rgba(255, 255, 255, 0.7); text-align: center; }
+.cd-from .cd-st { color: var(--paper); }
+.cd-from .cd-ja { color: rgba(255, 255, 255, 0.55); }
+@media (max-width: 700px) { .cd { --fh: clamp(130px, 22vh, 170px); } .cd-scene { width: 100vw; height: 170px; } .cd-train { --cd-end: 260px; } }
+@media (prefers-reduced-motion: reduce) {
+  .cd { transition: opacity 0.3s ease; clip-path: none; }
+  .cd.out { opacity: 0; clip-path: none; }
+  .cd-half.top.fold, .cd-half.bot.drop { animation: none; display: none; }
+  .cd-half.rm { display: block; z-index: 1; }
+  .cd-flap { animation: cd-tick 0.3s ease; }
+  .cd-train { animation: none; transform: translateX(var(--cd-end, 500px)); }
+  .cd-trail { display: none; }
+  .cd-go { animation: fade 0.3s ease both; }
+}
+@keyframes cd-tick { from { opacity: 0.4; } to { opacity: 1; } }

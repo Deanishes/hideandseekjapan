@@ -8,7 +8,7 @@ import type { Category } from '../engine/questions';
 import { journeyTo, shortestTree } from '../engine/routing';
 import {
   CONFIRM_SECONDS, EMOTES, radiusFor, turnLabel, GIVEUP_PENALTY, MAX_GROUP, SEEKER_MOVES, applyAct, hourlyDraws, bonusOf, finishRound, isGroup, joinMatch, leaders, maskGame,
-  newMatch, nextRound, roomCode, seekerLabel, seekersOf, startGroup, startRound, totals, writerOf, type Act, type Match, type MatchMode, type Player,
+  newMatch, nextRound, roomCode, seekerLabel, seekersOf, startGroup, startRound, totals, writerOf, type Act, type FirstHider, type Match, type MatchMode, type Player,
 } from '../engine/versus';
 import { Room } from '../net';
 import Game, { HIDER_ICON, HereSign, Log, type SeekerAction } from './Game';
@@ -17,6 +17,7 @@ import MapView, { type RideAnim } from './MapView';
 import { clearRoomNotes, useMapNotes } from './Notes';
 import { useCardPops } from './CardPop';
 import { useTutorial } from './Tutorial';
+import Countdown from './Countdown';
 import { ColorPicker, Dot, colorOf } from './Colors';
 
 /** seconds before the next hider's round starts on its own */
@@ -79,6 +80,9 @@ export default function Versus({ engine: E, onExit, initialCode }: { engine: Eng
   const [notice, setNotice] = useState<string | null>(null);
   const [hostRounds, setHostRounds] = useState<number | null>(null);
   const [hostMode, setHostMode] = useState<MatchMode>('duel');
+  const [hostFirst, setHostFirst] = useState<FirstHider>('host');
+  /** group lobby: the host's choice of first hider (a player index or random) */
+  const [groupFirst, setGroupFirst] = useState<number | 'random'>(0);
   /** my vote on the team's current proposal (resent until the hider has it) */
   const [vote, setVote] = useState<{ pid: string; yes: boolean } | null>(null);
   /** the latest map notes another seeker sent this round */
@@ -175,7 +179,7 @@ export default function Versus({ engine: E, onExit, initialCode }: { engine: Eng
   // host: once connected, publish the lobby if we created it
   useEffect(() => {
     if (!code || conn[0] === 0 || !hostRounds || mRef.current) return;
-    publish(newMatch(E, code, self, hostRounds, hostMode));
+    publish(newMatch(E, code, self, hostRounds, hostMode, hostFirst));
   }, [conn[0], hostRounds, code]);  // eslint-disable-line react-hooks/exhaustive-deps
 
   // guest: keep asking to join until the host lists us
@@ -292,7 +296,7 @@ export default function Versus({ engine: E, onExit, initialCode }: { engine: Eng
     if (writerOf(m) !== self.id) return;
     if (a.type === 'join') {
       const j = joinMatch(m, { id: a.from, name: a.name, color: colorOf(a.color) });
-      if (j) { publish(j); setNotice(`${a.name} joined. You hide first.`); }
+      if (j) { publish(j); setNotice(j.hider === 0 ? `${a.name} joined. You hide first.` : `${a.name} joined and hides first.`); }
       return;
     }
     if (m.phase !== 'seek' || m.done.includes(a.id)) return;
@@ -346,10 +350,11 @@ export default function Versus({ engine: E, onExit, initialCode }: { engine: Eng
 
   // ------------------------------------------------------------------ screens
   if (!code) {
-    return <Setup self={self} onSelf={(p) => { setSelf(p); lsSet('hsj:me', p); }} onCreate={(rounds, mode) => {
+    return <Setup self={self} onSelf={(p) => { setSelf(p); lsSet('hsj:me', p); }} onCreate={(rounds, mode, first) => {
       const c = roomCode();
       setHostRounds(rounds);
       setHostMode(mode);
+      setHostFirst(first);
       setMatch(null);
       setCode(c);
       setRoomParam(c);
@@ -404,12 +409,24 @@ export default function Versus({ engine: E, onExit, initialCode }: { engine: Eng
             <div className="score" style={{ gridTemplateColumns: '1fr' }}><div><span>Room code</span><b style={{ fontSize: 44, letterSpacing: '0.12em' }}>{code}</b></div></div>
             {lobbyGroup && match && (
               <ul className="rounds">
-                {match.players.map((p, i) => <li key={p.id}><span><Dot color={p.color} />{p.name}{p.id === self.id ? ' (you)' : ''}</span><span>{i === 0 ? 'Host · hides first' : 'Joined'}</span></li>)}
+                {match.players.map((p, i) => <li key={p.id}><span><Dot color={p.color} />{p.name}{p.id === self.id ? ' (you)' : ''}</span><span>{i === 0 ? 'Host' : 'Joined'}</span></li>)}
               </ul>
             )}
+            {lobbyGroup && match && amHost && match.players.length >= 2 && (
+              <div className="field">
+                <label id="first-g">Who hides first</label>
+                <div className="seg wrap" role="radiogroup" aria-labelledby="first-g">
+                  {match.players.map((p, i) => (
+                    <button key={p.id} role="radio" aria-checked={groupFirst === i} className={groupFirst === i ? 'on' : ''} onClick={() => setGroupFirst(i)}><Dot color={p.color} />{p.id === self.id ? 'Me' : p.name}</button>
+                  ))}
+                  <button role="radio" aria-checked={groupFirst === 'random'} className={groupFirst === 'random' ? 'on' : ''} onClick={() => setGroupFirst('random')}><Icon name="shuffle" size={16} />Random</button>
+                </div>
+              </div>
+            )}
+            {lobbyGroup && match && !amHost && match.players.length >= 2 && <p className="small">The host chooses who hides first.</p>}
             <div className="row">
               {amHost && lobbyGroup && match && (
-                <button className="btn primary" disabled={match.players.length < 2} onClick={() => { const n = startGroup(match); if (n) publish(n); }}>
+                <button className="btn primary" disabled={match.players.length < 2} onClick={() => { const n = startGroup(match, typeof groupFirst === 'number' && groupFirst >= match.players.length ? 0 : groupFirst); if (n) { publish(n); setNotice(`${n.players[n.hider].name} hides first.`); } }}>
                   {match.players.length < 2 ? 'Waiting for players…' : `Start with ${match.players.length} players`}
                 </button>
               )}
@@ -560,7 +577,7 @@ export default function Versus({ engine: E, onExit, initialCode }: { engine: Eng
       <div className="row">
         {isWriter && (
           <button className="btn primary" onClick={() => {
-            const m = newMatch(E, match.code, match.players[0], match.rounds, match.mode ?? 'duel');
+            const m = newMatch(E, match.code, match.players[0], match.rounds, match.mode ?? 'duel', match.first);
             publish({ ...m, rev: match.rev, players: match.players, phase: 'pick', round: 1, hider: match.hider, results: [] });
           }}>Rematch</button>
         )}
@@ -631,9 +648,10 @@ function Scores({ match }: { match: Match }) {
   );
 }
 
-function Setup({ self, onSelf, onCreate, onJoin, onExit }: { self: Player; onSelf: (p: Player) => void; onCreate: (rounds: number, mode: MatchMode) => void; onJoin: (code: string) => void; onExit: () => void }) {
+function Setup({ self, onSelf, onCreate, onJoin, onExit }: { self: Player; onSelf: (p: Player) => void; onCreate: (rounds: number, mode: MatchMode, first: FirstHider) => void; onJoin: (code: string) => void; onExit: () => void }) {
   const [mode, setMode] = useState<MatchMode>('duel');
   const [each, setEach] = useState(1);
+  const [first, setFirst] = useState<FirstHider>('host');
   const [join, setJoin] = useState('');
   const named = self.name.trim().length > 0;
   return (
@@ -669,7 +687,17 @@ function Setup({ self, onSelf, onCreate, onJoin, onExit }: { self: Player; onSel
                 {[1, 2, 3].map((n) => <button key={n} role="radio" aria-checked={each === n} className={each === n ? 'on' : ''} onClick={() => setEach(n)}>{n} {n === 1 ? 'Round' : 'Rounds'}</button>)}
               </div>
             </div>
-            <button className="btn primary block" disabled={!named} onClick={() => onCreate(mode === 'duel' ? each * 2 : each, mode)}>Create room</button>
+            {mode === 'duel' ? (
+              <div className="field">
+                <label id="first-d">Who hides first</label>
+                <div className="seg" role="radiogroup" aria-labelledby="first-d">
+                  {([['host', 'Me'], ['guest', 'My friend'], ['random', 'Random']] as [FirstHider, string][]).map(([k, l]) => (
+                    <button key={k} role="radio" aria-checked={first === k} className={first === k ? 'on' : ''} onClick={() => setFirst(k)}>{k === 'random' && <Icon name="shuffle" size={16} />}{l}</button>
+                  ))}
+                </div>
+              </div>
+            ) : <p className="small muted" style={{ margin: '0 0 12px' }}>You choose who hides first once everyone is in the room.</p>}
+            <button className="btn primary block" disabled={!named} onClick={() => onCreate(mode === 'duel' ? each * 2 : each, mode, first)}>Create room</button>
             <h2 style={{ marginTop: 28 }}>Join a room</h2>
             <div className="field">
               <label htmlFor="code">Room code</label>
@@ -808,6 +836,7 @@ function HiderView({ e, match, priv, opponent, notice, status, onExit, onPlay, o
   const notes = useMapNotes(e, 'hider:' + g.seedKey);
   const pops = useCardPops(g.log, g.seedKey, { seeker: opponent, hider: 'You' });
   const tut = useTutorial('hider');
+  const [intro, setIntro] = useState(() => g.log.length <= 1);
   // the seekers' dot takes the colour of the first seeker; your hiding spot is ringed in yours
   const seekColor = colorOf(match.players[seekersOf(match)[0]]?.color);
   const hideColor = colorOf(match.players[match.hider]?.color);
@@ -848,6 +877,7 @@ function HiderView({ e, match, priv, opponent, notice, status, onExit, onPlay, o
         <span><i style={{ background: '#d3d3d3' }} />Ruled out</span>
       </div>
         {notes.button}
+        {tut.button}
       </div>
       {shown && <div className="toast" role="status">{shown}</div>}
 
@@ -877,9 +907,10 @@ function HiderView({ e, match, priv, opponent, notice, status, onExit, onPlay, o
         </section>
       )}
 
-      {tut.ui}
-      {pops.ui}
-      {pick && !pops.open && (
+      {!intro && tut.ui}
+      {!intro && pops.ui}
+      {intro && <Countdown from={S[match.start].en} fromJa={S[match.start].ja} onDone={() => setIntro(false)} />}
+      {pick && !pops.open && !intro && (
         <div className="confirm-wrap" role="dialog" aria-modal="true" aria-labelledby="pk-t">
           <div className="confirm glass wide">
             <div className="micro">{pick.length} cards drawn{priv!.picks!.length > 1 ? ` · ${priv!.picks!.length - 1} more draw${priv!.picks!.length > 2 ? 's' : ''} waiting` : ''}</div>
@@ -900,7 +931,7 @@ function HiderView({ e, match, priv, opponent, notice, status, onExit, onPlay, o
         </div>
       )}
 
-      {!pick && !pops.open && over > 0 && priv && (
+      {!pick && !pops.open && !intro && over > 0 && priv && (
         <div className="confirm-wrap" role="dialog" aria-modal="true" aria-labelledby="hf-t">
           <div className="confirm glass wide">
             <div className="micro">Hand full · {priv.hand.length} of {HAND_LIMIT}</div>
@@ -956,7 +987,6 @@ function HiderView({ e, match, priv, opponent, notice, status, onExit, onPlay, o
             <div className="logscroll">
               <div className="row" style={{ marginBottom: 8, gap: 6 }}>
                 {EMOTES.map((t) => <button key={t} className="btn sm" onClick={() => onEmote(t)}>{t}</button>)}
-                {!tut.open && <button className="btn sm ghost" onClick={tut.show}><Icon name="info" size={16} />Show tutorial</button>}
               </div>
               {priv && <p className="small muted" style={{ margin: '0 0 8px' }}>Time bonus so far: +{bonusOf(priv)} min ({priv.qBonus ?? 0} from questions, {cardBonus(priv)} from cards in hand).</p>}
               <Log g={g} e={e} />

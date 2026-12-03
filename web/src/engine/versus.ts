@@ -45,6 +45,8 @@ export interface Match {
   mode?: MatchMode;
   /** group play: how many times each player hides (rounds = each × players) */
   each?: number;
+  /** 1v1: who hides first, chosen by the host when creating the room */
+  first?: FirstHider;
   proposal?: Proposal | null;
   /** a short message for everyone (or one player) */
   note?: { id: string; text: string; to?: string } | null;
@@ -91,11 +93,21 @@ export function turnLabel(m: Match, turn: number): string {
   return `Round ${Math.ceil(turn / n)} of ${of} · turn ${((turn - 1) % n) + 1} of ${n}`;
 }
 
-export function newMatch(e: Engine, code: string, host: Player, rounds: number, mode: MatchMode = 'duel'): Match {
+export type FirstHider = 'host' | 'guest' | 'random';
+
+/** player index of the first hider: a fixed player, or a random one */
+export function pickFirst(n: number, first: FirstHider | number | undefined, rand = Math.random): number {
+  if (typeof first === 'number') return first >= 0 && first < n ? first : 0;
+  if (first === 'guest') return Math.min(1, n - 1);
+  if (first === 'random') return Math.floor(rand() * n) % n;
+  return 0;
+}
+
+export function newMatch(e: Engine, code: string, host: Player, rounds: number, mode: MatchMode = 'duel', first: FirstHider = 'host'): Match {
   return {
     v: 1, code, rev: 1, by: host.id, phase: 'lobby', players: [host], rounds, round: 1, hider: 0,
     start: tokyoStation(e.data), radius: radiusFor(1), game: null, results: [], done: [],
-    mode, each: mode === 'group' ? rounds : undefined, proposal: null, note: null,
+    mode, each: mode === 'group' ? rounds : undefined, proposal: null, note: null, first,
   };
 }
 
@@ -137,19 +149,19 @@ export function maskGame(g: GameState): GameState {
   };
 }
 
-export function joinMatch(m: Match, p: Player): Match | null {
+export function joinMatch(m: Match, p: Player, rand = Math.random): Match | null {
   const cap = isGroup(m) ? MAX_GROUP : 2;
   if (m.phase !== 'lobby' || m.players.length >= cap || m.players.some((x) => x.id === p.id)) return null;
   const players = [...m.players, p];
   // 1v1 starts as soon as the second player is in; a group waits for the host
   if (isGroup(m)) return { ...m, players };
-  return { ...m, players, phase: 'pick', hider: 0, round: 1, start: m.start, radius: radiusFor(1) };
+  return { ...m, players, phase: 'pick', hider: pickFirst(2, m.first, rand), round: 1, start: m.start, radius: radiusFor(1) };
 }
 
 /** group play: the host starts once everyone is in */
-export function startGroup(m: Match): Match | null {
+export function startGroup(m: Match, first: number | 'random' = 0, rand = Math.random): Match | null {
   if (!isGroup(m) || m.phase !== 'lobby' || m.players.length < 2) return null;
-  return { ...m, phase: 'pick', hider: 0, round: 1, rounds: (m.each ?? 1) * m.players.length, radius: radiusFor(1) };
+  return { ...m, phase: 'pick', hider: pickFirst(m.players.length, first, rand), round: 1, rounds: (m.each ?? 1) * m.players.length, radius: radiusFor(1) };
 }
 
 /** the leader(s) on total hiding time; more than one means a draw */

@@ -14,6 +14,7 @@ import Icon from './Icon';
 import { useCardPops } from './CardPop';
 import { useTutorial } from './Tutorial';
 import { myColor } from './Colors';
+import Countdown from './Countdown';
 import MapView, { type Circle, type Preview, type RideAnim } from './MapView';
 import { useMapNotes, type NoteShare } from './Notes';
 
@@ -172,6 +173,8 @@ export default function Game({ engine: E, initial, slot, onExit, onNewPractice, 
   const [finalSub, setFinalSub] = useState<FinalSub>('window');
   const [splitSel, setSplitSel] = useState(false);
   const [finalIntro, setFinalIntro] = useState(false);
+  // a fresh game opens with the departure-board countdown; tutorial and pop-ups wait for it
+  const [intro, setIntro] = useState(() => initial.status === 'playing' && initial.log.length <= 1);
   const [spotted, setSpotted] = useState<number | null>(null);
   const [photoSel, setPhotoSel] = useState<PhotoKind | null>(null);
   const [photoBusy, setPhotoBusy] = useState(false);
@@ -465,6 +468,7 @@ export default function Game({ engine: E, initial, slot, onExit, onNewPractice, 
         <span><i style={{ background: youColor, boxShadow: '0 0 0 2px #0c0a08' }} />You</span>
       </div>
         {notes.button}
+        {tut.button}
       </div>
       {busy && <div className="toast" role="status">{remote?.pendingText ?? `Waiting for ${remote?.opponent}’s answer…`}</div>}
       {photoBusy && <div className="toast" role="status">The hider is taking a picture…</div>}
@@ -831,7 +835,6 @@ export default function Game({ engine: E, initial, slot, onExit, onNewPractice, 
             <div className="logscroll">
               <div className="row" style={{ marginBottom: 8, gap: 6 }}>
                 {!ended && <button className="btn ghost" style={{ minHeight: 36, padding: '6px 12px' }} onClick={doGiveUp}><Icon name="flag" size={16} />Give up</button>}
-                {!ended && !tut.open && <button className="btn ghost" style={{ minHeight: 36, padding: '6px 12px' }} onClick={tut.show}><Icon name="info" size={16} />Show tutorial</button>}
               </div>
               {remote?.onEmote && (
                 <div className="row" style={{ marginBottom: 8, gap: 6 }}>
@@ -865,9 +868,10 @@ export default function Game({ engine: E, initial, slot, onExit, onNewPractice, 
         </div>
       )}
       {finalIntro && !showEnd && <FinalIntro left={g.candidates.length} onClose={() => { setFinalIntro(false); setAnswer(null); fitCandidates(); }} />}
-      {!ended && !showEnd && tut.ui}
-      {pops.ui}
-      {explain.length > 0 && !showEnd && !finalIntro && !pops.open && <ExplainModal x={explain[0]} onClose={closeExplain} />}
+      {!ended && !showEnd && !intro && tut.ui}
+      {!intro && pops.ui}
+      {intro && <Countdown from={S[g.start].en} fromJa={S[g.start].ja} onDone={() => setIntro(false)} />}
+      {explain.length > 0 && !showEnd && !finalIntro && !pops.open && !intro && <ExplainModal x={explain[0]} onClose={closeExplain} />}
       {showEnd && ended && (
         <EndCard g={g} e={E} bonus={bonus} onClose={() => setShowEnd(false)} onExit={onExit} onNewPractice={onNewPractice} />
       )}

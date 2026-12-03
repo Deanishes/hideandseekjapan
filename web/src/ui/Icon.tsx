@@ -25,6 +25,7 @@ const P: Record<string, string> = {
   train: 'M6 3h12a2 2 0 0 1 2 2v9a3 3 0 0 1-3 3H7a3 3 0 0 1-3-3V5a2 2 0 0 1 2-2zM4 10h16M8 21l2-4M16 21l-2-4M8.5 13.5h.01M15.5 13.5h.01',
   kanji: 'M4 7V4h16v3M9 20h6M12 4v16',
   clock: 'M12 12m-9 0a9 9 0 1 0 18 0a9 9 0 1 0-18 0M12 7v5l3 2',
+  shuffle: 'M16 3h5v5M4 20L21 3M21 16v5h-5M15 15l6 6M4 4l5 5',
   mail: 'M3 5h18v14H3zM3 6l9 7 9-7',
   note: 'M4 4h16v10l-6 6H4zM14 20v-6h6M8 9h8M8 13h4',
   trash: 'M4 7h16M10 11v6M14 11v6M6 7l1 13h10l1-13M9 7V4h6v3',
