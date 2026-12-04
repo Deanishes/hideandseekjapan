@@ -459,10 +459,10 @@ export default function Game({ engine: E, initial, slot, onExit, onNewPractice, 
 
   const doSplit = () => act({ type: 'split' }, () => playSplit(E, g).state);
 
-  const doGiveUp = () => {
-    if (!confirm(remote ? `Give up this round? ${remote.opponent} gets the time so far plus 60 min.` : 'Give up and reveal the hiding spot?')) return;
-    act({ type: 'giveup' }, () => giveUp(g));
-  };
+  // giving up asks first, in a pop-up of its own
+  const [askGiveUp, setAskGiveUp] = useState(false);
+  const doGiveUp = () => { activity.close(); setAskGiveUp(true); };
+  const confirmGiveUp = () => { setAskGiveUp(false); act({ type: 'giveup' }, () => giveUp(g)); };
 
   const select = (id: number) => {
     if (ended) return;
@@ -538,7 +538,7 @@ export default function Game({ engine: E, initial, slot, onExit, onNewPractice, 
   const turnLen = useRef(g.log.length);
   if (turnLen.current !== g.log.length) { turnLen.current = g.log.length; if (turnLeft !== SOLO_TURN_SECONDS) setTurnLeft(SOLO_TURN_SECONDS); }
   const soloTimer = !remote && !ended;
-  const turnPaused = intro || showEnd || explain.length > 0 || finalIntro || pops.open || spotted != null || settings.open || photoBusy || tut.open;
+  const turnPaused = askGiveUp || intro || showEnd || explain.length > 0 || finalIntro || pops.open || spotted != null || settings.open || photoBusy || tut.open;
   const leftRef = useRef(turnLeft);
   leftRef.current = turnLeft;
   const pausedRef = useRef(turnPaused);
@@ -644,7 +644,13 @@ export default function Game({ engine: E, initial, slot, onExit, onNewPractice, 
         {tut.button}
         {activity.button}
         {settings.button}
+        {!ended && (
+          <button className="note-btn giveup-btn glass" aria-label="Give up" aria-haspopup="dialog" onClick={doGiveUp} title={remote ? 'Give up this round' : 'Give up and see where they were hiding'}>
+            <Icon name="flag" size={18} /><span className="lbl">Give up</span>
+          </button>
+        )}
       </div>
+      {askGiveUp && !ended && <GiveUpDialog remote={remote?.opponent} daily={g.mode === 'daily' && !dailyResults()[g.seedKey.replace('daily:', '')]} onCancel={() => setAskGiveUp(false)} onConfirm={confirmGiveUp} />}
       {busy && <div className="toast" role="status">{remote?.pendingText ?? `Waiting for ${remote?.opponent}’s answer…`}</div>}
       {photoBusy && <div className="toast" role="status">The hider is taking a picture…</div>}
       {!busy && !photoBusy && toast && <div className={'toast' + (toast.good ? ' good' : '')} role="status">{toast.text}</div>}
@@ -1158,6 +1164,32 @@ function StationPhoto({ s }: { s: Station }) {
       {ph && <img src={ph.url} alt={`${s.en} station`} onLoad={() => setLoaded(true)} onError={() => setPh(null)} />}
       {ph && loaded && <figcaption><a href={ph.page} target="_blank" rel="noopener noreferrer">{ph.credit}</a></figcaption>}
     </figure>
+  );
+}
+
+/** "Give up?": what it costs, with Keep playing as the easy way out */
+function GiveUpDialog({ remote, daily, onCancel, onConfirm }: { remote?: string; daily: boolean; onCancel: () => void; onConfirm: () => void }) {
+  useEffect(() => {
+    const k = (ev: KeyboardEvent) => ev.key === 'Escape' && onCancel();
+    addEventListener('keydown', k);
+    return () => removeEventListener('keydown', k);
+  }, [onCancel]);
+  const text = remote
+    ? `This round ends and ${remote} gets the time so far plus 60 min.`
+    : `You’ll see where they were hiding, and this hunt ends without a medal.${daily ? ' It counts as your one attempt at today’s daily.' : ''}`;
+  return (
+    <div className="overlay" role="alertdialog" aria-modal="true" aria-labelledby="gu-title" aria-describedby="gu-text" onClick={onCancel}>
+      <div className="modal giveup" onClick={(ev) => ev.stopPropagation()}>
+        <div className="body">
+          <h3 id="gu-title"><Icon name="flag" size={22} />Give up?</h3>
+          <p id="gu-text">{text}</p>
+          <div className="row">
+            <button className="btn primary" autoFocus onClick={onCancel}>Keep playing</button>
+            <button className="btn ghost" onClick={onConfirm}>Give up</button>
+          </div>
+        </div>
+      </div>
+    </div>
   );
 }
 

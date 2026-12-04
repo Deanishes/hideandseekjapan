@@ -1,6 +1,6 @@
 // Umami events: the real script is swapped for a stub that records calls, and nothing may reach Umami's servers.
 // Checks the script only reports on the real domain, and the events for the home leaderboard, a daily start,
-// a turn timeout (?turn=6) and giving up, with no names or stations in the data.
+// a turn timeout (?turn=6) and giving up (through the Give up button and its pop-up), with no names or stations in the data.
 const { chromium } = require('playwright');
 const fail = (m) => { throw new Error(m); };
 
@@ -25,13 +25,24 @@ const fail = (m) => { throw new Error(m); };
   await P.getByRole('button', { name: /Today’s Game/ }).click();
   await P.locator('.cd').waitFor({ state: 'detached', timeout: 15000 });
   await P.locator('.toast', { hasText: /Turn timer ran out/ }).waitFor({ timeout: 20000 });
-  // give up from the Activity panel
+  // give up from the side column: a pop-up first, Keep playing backs out
+  await P.locator('.map-side .giveup-btn').click();
+  const dlg = P.getByRole('alertdialog', { name: 'Give up?' });
+  await dlg.waitFor();
+  const txt = await dlg.innerText();
+  if (!/without a medal/.test(txt) || !/one attempt at today’s daily/.test(txt)) fail('give up pop-up text: ' + txt);
+  await P.waitForTimeout(400);
+  await P.screenshot({ path: __dirname + '/shots/giveup-dialog.png' });
+  await dlg.getByRole('button', { name: 'Keep playing' }).click();
+  if (await dlg.count()) fail('Keep playing did not close the pop-up');
+  if (await P.locator('#end-title').count()) fail('Keep playing ended the game');
+  // the Activity panel's Give up opens the same pop-up
   await P.getByRole('button', { name: 'Activity' }).click();
-  P.once('dialog', (d) => d.accept());
-  await P.getByRole('button', { name: /Give up/ }).first().click();
-  const confirm = P.getByRole('button', { name: /^Give up/ }).last();
-  if (await confirm.isVisible().catch(() => false)) await confirm.click().catch(() => {});
+  await P.locator('.act-tools').getByRole('button', { name: /Give up/ }).click();
+  await dlg.waitFor();
+  await dlg.getByRole('button', { name: /^Give up$/ }).click();
   await P.locator('#end-title').waitFor({ timeout: 15000 });
+  if (await P.locator('.map-side .giveup-btn').count()) fail('Give up still offered after the game');
   await P.getByRole('button', { name: /Copy text/ }).click().catch(() => {});
   await P.waitForTimeout(500);
 

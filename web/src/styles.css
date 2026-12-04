@@ -835,3 +835,9 @@ details.howto[open] summary { border-bottom: 1px solid var(--hairline); }
   .ride-actions { flex-wrap: nowrap; gap: 8px; margin-top: 8px; }
   .ride-actions .btn { flex: 1; justify-content: center; padding-left: 10px; padding-right: 10px; white-space: nowrap; font-size: 14px; }
 }
+
+/* ---- give up: a quiet button in the side column, and its confirmation */
+.modal.giveup { width: min(400px, 100%); }
+.modal.giveup h3 { display: flex; align-items: center; gap: 10px; font-size: 26px; margin: 0 0 10px; }
+.modal.giveup .body p { color: var(--ink); font-size: 16px; line-height: 1.5; margin: 0 0 20px; }
+.modal.giveup .row .btn { flex: 1; justify-content: center; }
