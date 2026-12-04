@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
+import { track } from '../analytics';
 import { ASK_BONUS, CARD_INFO, HAND_LIMIT, SEEKER_INFO, type CardKind } from '../engine/cards';
 import { fmtTime, stDist, fmtKm } from '../engine/data';
 import { fetchPhoto } from '../engine/photo';
@@ -473,6 +474,7 @@ export default function Versus({ engine: E, onExit, initialCode }: { engine: Eng
   // ------------------------------------------------------------------ screens
   if (!code) {
     return <Setup self={self} onSelf={(p) => { setSelf(p); lsSet('hsj:me', p); }} onCreate={(rounds, mode) => {
+      track('room-create', { mode, rounds });
       const c = roomCode();
       setHostRounds(rounds);
       setHostMode(mode);
@@ -480,6 +482,7 @@ export default function Versus({ engine: E, onExit, initialCode }: { engine: Eng
       setCode(c);
       setRoomParam(c);
     }} onJoin={(c) => {
+      track('room-join');
       setMatch(lsGet<Match>(`hsj:vs:${c}`));
       setCode(c);
       setRoomParam(c);

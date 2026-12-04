@@ -6,6 +6,7 @@ import { dailyResults, loadGame, streak } from '../storage';
 import Icon from './Icon';
 import { MedalBadge } from './Game';
 import TodaysBoard from './Board';
+import { track } from '../analytics';
 import { useSettings } from './Settings';
 import { PERSONAS, PERSONA_EPOCH, dailyPersona } from '../engine/persona';
 import '../home.css';
@@ -95,6 +96,7 @@ const SOURCES: [string, string, string][] = [
   ['HiveMQ public broker', 'Relays multiplayer rooms and Today’s board.', 'https://www.hivemq.com/mqtt/public-mqtt-broker/'],
   ['Eclipse Mosquitto test server', 'Relays multiplayer rooms and Today’s board.', 'https://test.mosquitto.org/'],
   ['shiftr.io', 'Relays multiplayer rooms and Today’s board.', 'https://www.shiftr.io/'],
+  ['Umami', 'Anonymous visit counts and game events (such as a daily hunt finished), with no cookies and nothing personal.', 'https://umami.is/'],
 ];
 
 function Ext({ href, children }: { href: string; children: ReactNode }) {
@@ -287,6 +289,7 @@ export default function Home(p: HomeProps) {
   const [info, setInfo] = useState(false);
   const [fb, setFb] = useState(false);
   const [lb, setLb] = useState(false);
+  const openBoard = () => { track('home-leaderboard', { unlocked: !!dailyResults()[p.today] }); setLb(true); };
   const tilt = useTilt<HTMLElement>();
   const ts = h.todayStatus;
   const past = all ? h.past : h.past.slice(0, ARCHIVE_SHOWN);
@@ -327,8 +330,8 @@ export default function Home(p: HomeProps) {
             </div>
             <div className="t-stub">
               {ts.kind === 'done'
-                ? <><span className="punch" aria-hidden="true" />{ts.medal && <MedalBadge medal={ts.medal} small />}<span className="t-used">{ts.short}</span><button className="btn" onClick={() => p.onDaily(p.today)}>See map</button><button className="btn" onClick={() => setLb(true)}><Icon name="users" size={18} />Leaderboard</button></>
-                : <><span className="t-stub-no">#{h.no}</span><button className="btn primary" onClick={() => p.onDaily(p.today)}>{ts.kind === 'play' ? `Resume · ${ts.short}` : 'Today’s Game'}</button><button className="btn" onClick={() => setLb(true)}><Icon name="users" size={18} />Leaderboard</button></>}
+                ? <><span className="punch" aria-hidden="true" />{ts.medal && <MedalBadge medal={ts.medal} small />}<span className="t-used">{ts.short}</span><button className="btn" onClick={() => p.onDaily(p.today)}>See map</button><button className="btn" onClick={openBoard}><Icon name="users" size={18} />Leaderboard</button></>
+                : <><span className="t-stub-no">#{h.no}</span><button className="btn primary" onClick={() => p.onDaily(p.today)}>{ts.kind === 'play' ? `Resume · ${ts.short}` : 'Today’s Game'}</button><button className="btn" onClick={openBoard}><Icon name="users" size={18} />Leaderboard</button></>}
             </div>
           </article>
         </section>

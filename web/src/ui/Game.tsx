@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
+import { track } from '../analytics';
 import { CARD_INFO, SEEKER_INFO, cardsOffered, type CardKind, type SeekerKind } from '../engine/cards';
 import { fmtKm, fmtTime, stDist, type Station } from '../engine/data';
 import { MEDALS, MEDAL_LIMITS, MEDAL_NAME, SOLO_TURN_PENALTY, SOLO_TURN_SECONDS, jstDateKey, turnTimeout, medalFor, perfectTime, type Medal,
@@ -346,6 +347,7 @@ export default function Game({ engine: E, initial, slot, onExit, onNewPractice, 
         for (const c of l.cards) explainItems.push({ kind: 'power', card: c });
       } else if (l.t === 'timeout') {
         playTimeout();
+        if (!remote) track('turn-timeout', { mode: g.mode });
         const h = l.minutes % 60 ? fmtTime(l.minutes) : `${l.minutes / 60} h`;
         toastMsg = { text: remote ? `Turn timer ran out: +${h} to ${remote.opponent}’s time.` : `Turn timer ran out: +${h} on your time. A new turn starts.` };
       } else if (l.t === 'shift' && remote) {
@@ -419,6 +421,15 @@ export default function Game({ engine: E, initial, slot, onExit, onNewPractice, 
   };
 
   const finish = (ng: GameState) => {
+    if (ng.mode !== 'versus') {
+      const found = ng.status === 'found';
+      const first = ng.mode === 'daily' && !dailyResults()[ng.seedKey.replace('daily:', '')];
+      track(ng.mode === 'daily' ? 'daily-end' : 'practice-end', {
+        result: found ? 'found' : 'gave up', medal: found ? medalFor(finalTime(ng), perfectTime(E, ng)) : 'none',
+        hours: Math.round(finalTime(ng) / 6) / 10, asks: ng.log.filter((l) => l.t === 'ask' || l.t === 'veto').length, rides: ng.log.filter((l) => l.t === 'ride').length,
+        ...(ng.mode === 'daily' ? { first } : { difficulty: ng.difficulty }),
+      });
+    }
     if (ng.mode === 'daily') {
       saveDaily({
         dateKey: ng.seedKey.replace('daily:', ''), final: finalTime(ng), found: ng.status === 'found',
@@ -1166,10 +1177,12 @@ function EndCard({ g, e, bonus, onClose, onExit, onNewPractice }: { g: GameState
   const sharedT = useRef<ReturnType<typeof setTimeout>>();
   const doShare = () => {
     const show = (t: string) => { setShared(t); clearTimeout(sharedT.current); sharedT.current = setTimeout(() => setShared(null), 2200); };
+    track('share-image', { mode: g.mode });
     copyImage(info).then((r) => show(r === 'copied' ? 'Copied to Clipboard' : 'Saved the image')).catch(() => show('Could not make the image'));
   };
   useEffect(() => () => clearTimeout(sharedT.current), []);
   const copy = () => {
+    track('copy-text', { mode: g.mode });
     const t = shareText(info);
     (navigator.clipboard?.writeText(t) ?? Promise.reject()).then(() => setCopied(true)).catch(() => { prompt('Copy your result:', t); });
   };

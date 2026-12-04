@@ -1,4 +1,5 @@
 import { useEffect, useState } from 'react';
+import { track } from './analytics';
 import { loadData } from './engine/data';
 import { jstDateKey, newGame, type Difficulty, type Engine, type GameState } from './engine/game';
 import { buildNetwork } from './engine/routing';
@@ -40,11 +41,13 @@ export default function App() {
   const startDaily = (dateKey: string) => {
     const slot = `daily:${dateKey}`;
     const saved = loadGame(slot);
+    if (!saved) track('daily-start', { today: dateKey === jstDateKey() });
     setScreen({ kind: 'game', slot, state: saved ?? newGame(engine.data, 'daily', 'medium', slot) });
   };
   const startPractice = (d: Difficulty) => {
     clearGame('practice');
     const seed = `practice:${d}:${Date.now()}:${Math.random()}`;
+    track('practice-start', { difficulty: d });
     setScreen({ kind: 'game', slot: 'practice', state: newGame(engine.data, 'practice', d, seed) });
   };
   const exit = () => {

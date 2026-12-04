@@ -1,7 +1,9 @@
 // "Today's board" on the daily end screen and the home page: opt-in, best-effort, read from the public relays.
 import { useEffect, useRef, useState } from 'react';
+import { track } from '../analytics';
 import { DailyBoard, NAME_MAX, beatPercent, localPlayer, markPosted, postedDates, saveLocalPlayer, type BoardEntry, type BoardStatus } from '../board';
 import { fmtTime } from '../engine/data';
+import { medalFor } from '../engine/game';
 import { ColorPicker, Dot, colorOf } from './Colors';
 import Icon from './Icon';
 
@@ -36,6 +38,7 @@ export default function TodaysBoard({ date, perfect, mine, isToday, startOpen = 
     board.current.post({ id: p.id, name: p.name, color: p.color, final: mine.final, asks: mine.asks, rides: mine.rides, at: Date.now() });
     markPosted(date);
     setPosted(true);
+    track('board-post', { medal: medalFor(mine.final, perfect) });
   };
   const pct = mine ? beatPercent(entries, me.id, mine.final) : null;
   const top = entries.slice(0, 10);
