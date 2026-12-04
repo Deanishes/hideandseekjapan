@@ -14,7 +14,7 @@ import { journeyTo, shortestTree } from '../engine/routing';
 import { clearGame, dailyResults, saveDaily, saveGame, streak } from '../storage';
 import { PERSONAS } from '../engine/persona';
 import { EndBoard } from './Board';
-import { copyImage, shareInfo, shareText } from './share';
+import { copyImage, downloadImage, shareInfo, shareText } from './share';
 import { stationPhoto } from '../engine/photo';
 import Icon from './Icon';
 import { useActivity } from './Activity';
@@ -1266,10 +1266,26 @@ function EndCard({ g, e, bonus, onClose, onExit, onNewPractice }: { g: GameState
   const [copied, setCopied] = useState(false);
   const [shared, setShared] = useState<string | null>(null);
   const sharedT = useRef<ReturnType<typeof setTimeout>>();
-  const doShare = () => {
+  // Share opens a small menu: Download (a PNG) or Copy (the image on the clipboard)
+  const [shareOpen, setShareOpen] = useState(false);
+  const shareRef = useRef<HTMLSpanElement>(null);
+  useEffect(() => {
+    if (!shareOpen) return;
+    // the actions sit at the bottom of the card: bring the menu into view
+    shareRef.current?.querySelector('.share-menu')?.scrollIntoView({ block: 'nearest', behavior: reducedMotion() ? 'auto' : 'smooth' });
+    const out = (ev: PointerEvent) => { if (!shareRef.current?.contains(ev.target as Node)) setShareOpen(false); };
+    const esc = (ev: KeyboardEvent) => { if (ev.key === 'Escape') { ev.stopPropagation(); setShareOpen(false); } };
+    addEventListener('pointerdown', out);
+    addEventListener('keydown', esc, true);
+    return () => { removeEventListener('pointerdown', out); removeEventListener('keydown', esc, true); };
+  }, [shareOpen]);
+  const doShare = (how: 'download' | 'copy') => {
+    setShareOpen(false);
     const show = (t: string) => { setShared(t); clearTimeout(sharedT.current); sharedT.current = setTimeout(() => setShared(null), 2200); };
-    track('share-image', { mode: g.mode });
-    copyImage(info).then((r) => show(r === 'copied' ? 'Copied to Clipboard' : 'Saved the image')).catch(() => show('Could not make the image'));
+    track('share-image', { mode: g.mode, how });
+    (how === 'copy' ? copyImage(info) : downloadImage(info))
+      .then((r) => show(r === 'copied' ? 'Copied to Clipboard' : 'Image saved'))
+      .catch(() => show('Could not make the image'));
   };
   useEffect(() => () => clearTimeout(sharedT.current), []);
   const copy = () => {
@@ -1318,8 +1334,14 @@ function EndCard({ g, e, bonus, onClose, onExit, onNewPractice }: { g: GameState
           <p className="eh-nudge"><span className="mk" aria-hidden="true" /><span>{how}{daily || found ? next : ''}</span></p>
           {daily && <EndBoard date={dateKey} perfect={perfect} isToday={dateKey === today} streakDays={streak(dateKey)} mine={first?.found ? { final: first.final, asks: first.asks, rides: first.rides } : null} />}
           <div className="eh-acts">
-            <span className="tip-wrap">
-              <button className="btn primary" onClick={doShare}><Icon name="share" size={18} />Share</button>
+            <span className="tip-wrap share-wrap" ref={shareRef}>
+              <button className="btn primary" aria-haspopup="menu" aria-expanded={shareOpen} onClick={() => setShareOpen(!shareOpen)}><Icon name="share" size={18} />Share</button>
+              {shareOpen && (
+                <span className="share-menu" role="menu" aria-label="Share your ticket">
+                  <button role="menuitem" autoFocus onClick={() => doShare('download')}><Icon name="download" size={18} />Download</button>
+                  <button role="menuitem" onClick={() => doShare('copy')}><Icon name="copy" size={18} />Copy</button>
+                </span>
+              )}
               {shared && <span className="tip" role="status">{shared}</span>}
             </span>
             <button className="btn" onClick={copy} aria-label="Copy text" title="Copy text"><Icon name={copied ? 'check' : 'copy'} size={18} /></button>

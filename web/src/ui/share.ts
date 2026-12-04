@@ -92,6 +92,7 @@ function fit(x: CanvasRenderingContext2D, text: string, max: number, size: numbe
 /** draw the ticket stub on a 1200 × 630 canvas (2× for sharp text) */
 export async function drawTicket(i: ShareInfo, scale = 2): Promise<HTMLCanvasElement> {
   try { await Promise.all([document.fonts.load(`400 40px Inter`), document.fonts.load(`400 40px 'Noto Sans JP'`, i.fromJa)]); } catch { /* system fonts */ }
+  const logo = await loadLogo();
   const W = 1200, H = 630;
   const cv = document.createElement('canvas');
   cv.width = W * scale;
@@ -138,7 +139,12 @@ export async function drawTicket(i: ShareInfo, scale = 2): Promise<HTMLCanvasEle
   x.fillStyle = C.ink;
   x.textBaseline = 'middle';
   x.font = `400 24px ${SANS}`;
-  x.fillText('Daily Ticket · Hide and Seek in Japan', L + 32, T + 33);
+  if (logo) {
+    // the Daily Ticket logo (black on the yellow band), then the game's name
+    const lh = 40, lw = (logo.width / logo.height) * lh;
+    x.drawImage(logo, L + 30, T + 12, lw, lh);
+    x.fillText('Hide and Seek in Japan', L + 30 + lw + 18, T + 33);
+  } else x.fillText('Daily Ticket · Hide and Seek in Japan', L + 32, T + 33);
   x.textAlign = 'right';
   x.font = `400 22px ${JP}`;
   x.fillText('乗 車 券', cut - 32, T + 33);
@@ -195,15 +201,29 @@ export async function drawTicket(i: ShareInfo, scale = 2): Promise<HTMLCanvasEle
   x.moveTo(L + 32, T + TH - 84);
   x.lineTo(cut - 32, T + TH - 84);
   x.stroke();
-  x.fillStyle = C.ink;
-  x.font = `400 26px ${SANS}`;
-  x.fillText(`${i.asks} questions`, L + 32, T + TH - 40);
-  x.fillText(`${i.rides} rides`, L + 260, T + TH - 40);
-  x.fillStyle = C.ash;
-  x.font = `400 20px ${SANS}`;
-  x.textAlign = 'right';
-  x.fillText('hideandseekjapan.com', cut - 32, T + TH - 42);
-  x.textAlign = 'left';
+  // the key: each mark with how many there were (only the kinds that happened)
+  const count = (m: Mark) => i.marks.filter((k) => k === m).length;
+  const KEY: [Mark, string][] = [['y', 'yes'], ['n', 'no'], ['v', 'vetoed'], ['p', 'photo'], ['r', 'ride']];
+  const items = KEY.map(([m, label]) => ({ m, n: count(m), label })).filter((k) => k.n)
+    .map((k) => ({ ...k, t: `${k.n} ${k.label}${(k.m === 'p' || k.m === 'r') && k.n !== 1 ? 's' : ''}` }));
+  // the largest size at which the whole key fits on one line
+  let fs = 24;
+  const keyWidth = (f: number) => {
+    x.font = `400 ${f}px ${SANS}`;
+    return items.reduce((a, k) => a + (k.m === 'r' ? f * 0.62 : f) + 8 + x.measureText(k.t).width + f, -f);
+  };
+  while (fs > 12 && keyWidth(fs) > cut - L - 64) fs--;
+  let kx = L + 32;
+  x.font = `400 ${Math.round(fs * 0.88)}px ${SANS}`;
+  x.textBaseline = 'middle';
+  for (const k of items) {
+    drawMark(x, k.m, kx, T + TH - 47 - fs / 2, fs);
+    kx += (k.m === 'r' ? fs * 0.62 : fs) + 8;
+    x.fillStyle = C.ink;
+    x.fillText(k.t, kx, T + TH - 47);
+    kx += x.measureText(k.t).width + fs;
+  }
+  x.textBaseline = 'alphabetic';
   // the stub: the final time and medal
   const sx = cut + STUB / 2;
   x.textAlign = 'center';
@@ -213,32 +233,91 @@ export async function drawTicket(i: ShareInfo, scale = 2): Promise<HTMLCanvasEle
   x.fillStyle = C.hl;
   fit(x, i.found ? fmtTime(i.final) : 'Got away', STUB - 48, 62, SANS);
   x.fillText(i.found ? fmtTime(i.final) : 'Got away', sx, T + 190);
-  if (i.medal) {
-    x.beginPath();
-    x.arc(sx - 62, T + 252, 15, 0, Math.PI * 2);
-    x.fillStyle = MEDAL_FILL[i.medal];
-    x.fill();
-    if (i.medal === 'conductor') { x.lineWidth = 4; x.strokeStyle = C.ink; x.stroke(); }
-    x.fillStyle = '#ffffff';
-    x.font = `400 26px ${SANS}`;
-    x.textAlign = 'left';
-    x.fillText(MEDAL_NAME[i.medal], sx - 38, T + 261);
-    x.textAlign = 'center';
-  }
+  // the medal, drawn big (a flag when the hider got away), with its name under it
+  if (i.medal) drawMedal(x, sx, T + 296, 56, i.medal);
+  else drawFlag(x, sx, T + 316);
+  x.fillStyle = '#ffffff';
+  x.font = `400 28px ${SANS}`;
+  x.fillText(i.medal ? MEDAL_NAME[i.medal] : 'Not found', sx, T + TH - 74);
+  x.fillStyle = '#a9a8a6';
+  x.font = `400 18px ${SANS}`;
+  x.fillText('hideandseekjapan.com', sx, T + TH - 34);
   // a punched hole
   x.beginPath();
   x.arc(cut + STUB - 40, T + 40, 13, 0, Math.PI * 2);
   x.fillStyle = C.bone;
   x.fill();
-  x.fillStyle = '#ffffff';
-  x.font = `400 92px ${SANS}`;
-  const no = i.title.match(/#\d+/)?.[0] ?? '';
-  if (no) {
-    fit(x, no, STUB - 60, 92, SANS);
-    x.fillText(no, sx, T + TH - 60);
-  }
   x.textAlign = 'left';
   return cv;
+}
+
+let logoP: Promise<HTMLImageElement | null> | null = null;
+function loadLogo(): Promise<HTMLImageElement | null> {
+  logoP ??= new Promise((res) => {
+    const im = new Image();
+    im.onload = () => res(im);
+    im.onerror = () => res(null);
+    im.src = (import.meta.env?.BASE_URL ?? '/') + 'logo-daily-ticket-black.png';
+  });
+  return logoP;
+}
+
+function star(x: CanvasRenderingContext2D, cx: number, cy: number, r: number) {
+  x.beginPath();
+  for (let k = 0; k < 10; k++) {
+    const a = -Math.PI / 2 + (k * Math.PI) / 5, rr2 = k % 2 ? r * 0.45 : r;
+    x.lineTo(cx + Math.cos(a) * rr2, cy + Math.sin(a) * rr2);
+  }
+  x.closePath();
+}
+
+/** a medal on a ribbon: the disc in the medal's colour with a star; Conductor is the brand yellow */
+function drawMedal(x: CanvasRenderingContext2D, cx: number, cy: number, r: number, m: Medal) {
+  // two ribbon tails behind the disc
+  for (const side of [-1, 1]) {
+    x.beginPath();
+    x.moveTo(cx + side * r * 0.15, cy);
+    x.lineTo(cx + side * r * 0.85, cy + r * 0.25);
+    x.lineTo(cx + side * r * 0.72, cy + r * 1.75);
+    x.lineTo(cx + side * r * 0.45, cy + r * 1.5);
+    x.lineTo(cx + side * r * 0.2, cy + r * 1.8);
+    x.closePath();
+    x.fillStyle = side < 0 ? C.hl : '#f2f0ec';
+    x.fill();
+  }
+  x.beginPath();
+  x.arc(cx, cy, r, 0, Math.PI * 2);
+  x.fillStyle = MEDAL_FILL[m];
+  x.fill();
+  x.lineWidth = 4;
+  x.strokeStyle = m === 'conductor' ? C.ink : 'rgba(12,10,8,0.28)';
+  x.stroke();
+  x.beginPath();
+  x.arc(cx, cy, r * 0.74, 0, Math.PI * 2);
+  x.lineWidth = 2;
+  x.strokeStyle = 'rgba(12,10,8,0.22)';
+  x.stroke();
+  star(x, cx, cy + 2, r * 0.46);
+  x.fillStyle = m === 'conductor' ? C.ink : 'rgba(12,10,8,0.55)';
+  x.fill();
+}
+
+function drawFlag(x: CanvasRenderingContext2D, cx: number, cy: number) {
+  x.strokeStyle = '#ffffff';
+  x.lineWidth = 5;
+  x.lineCap = 'round';
+  x.beginPath();
+  x.moveTo(cx - 34, cy - 56);
+  x.lineTo(cx - 34, cy + 64);
+  x.stroke();
+  x.beginPath();
+  x.moveTo(cx - 34, cy - 54);
+  x.quadraticCurveTo(cx, cy - 72, cx + 40, cy - 46);
+  x.lineTo(cx + 40, cy + 4);
+  x.quadraticCurveTo(cx, cy - 22, cx - 34, cy - 4);
+  x.closePath();
+  x.fillStyle = C.hl;
+  x.fill();
 }
 
 function drawMarks(x: CanvasRenderingContext2D, ms: Mark[], left: number, top: number, width: number, height: number) {
@@ -260,39 +339,57 @@ function drawMarks(x: CanvasRenderingContext2D, ms: Mark[], left: number, top: n
   for (const m of ms) {
     const w = m === 'r' ? s * 0.62 : s;
     if (cx + w > left + width) { cx = left; cy += s + gap(); }
-    if (m === 'r') {
-      // a small train: a rounded bar with two wheels
-      x.fillStyle = C.ink;
-      rr(x, cx + w * 0.12, cy + s * 0.2, w * 0.76, s * 0.5, Math.max(2, s * 0.12));
-      x.fill();
-      x.fillStyle = C.hl;
-      x.fillRect(cx + w * 0.24, cy + s * 0.3, w * 0.52, s * 0.14);
-      x.fillStyle = C.ink;
-      for (const wx of [0.32, 0.68]) { x.beginPath(); x.arc(cx + w * wx, cy + s * 0.8, s * 0.09, 0, Math.PI * 2); x.fill(); }
-    } else {
-      rr(x, cx, cy, s, s, Math.max(2, s * 0.14));
-      x.fillStyle = m === 'y' ? C.hl : m === 'n' ? C.ink : m === 'v' ? '#e0452f' : C.paper;
-      x.fill();
-      x.lineWidth = 2;
-      x.strokeStyle = C.ink;
-      x.stroke();
-      if (m === 'v') {
-        x.strokeStyle = '#ffffff';
-        x.lineWidth = Math.max(2, s * 0.1);
-        x.beginPath();
-        x.moveTo(cx + s * 0.3, cy + s * 0.3); x.lineTo(cx + s * 0.7, cy + s * 0.7);
-        x.moveTo(cx + s * 0.7, cy + s * 0.3); x.lineTo(cx + s * 0.3, cy + s * 0.7);
-        x.stroke();
-      } else if (m === 'p') {
-        x.beginPath();
-        x.arc(cx + s / 2, cy + s / 2, s * 0.2, 0, Math.PI * 2);
-        x.lineWidth = Math.max(1.5, s * 0.08);
-        x.strokeStyle = C.ink;
-        x.stroke();
-      }
-    }
+    drawMark(x, m, cx, cy, s);
     cx += w + gap();
   }
+}
+
+/** one mark: yes = yellow with a tick, no = black with a dash, vetoed = red with a cross,
+ * photo = white with a camera, ride = a small train */
+function drawMark(x: CanvasRenderingContext2D, m: Mark, cx: number, cy: number, s: number) {
+  const lw = Math.max(2, s * 0.1);
+  x.lineCap = 'round';
+  x.lineJoin = 'round';
+  if (m === 'r') {
+    const w = s * 0.62;
+    x.fillStyle = C.ink;
+    rr(x, cx + w * 0.12, cy + s * 0.2, w * 0.76, s * 0.5, Math.max(2, s * 0.12));
+    x.fill();
+    x.fillStyle = C.hl;
+    x.fillRect(cx + w * 0.24, cy + s * 0.3, w * 0.52, s * 0.14);
+    x.fillStyle = C.ink;
+    for (const wx of [0.32, 0.68]) { x.beginPath(); x.arc(cx + w * wx, cy + s * 0.8, s * 0.09, 0, Math.PI * 2); x.fill(); }
+    return;
+  }
+  rr(x, cx, cy, s, s, Math.max(2, s * 0.14));
+  x.fillStyle = m === 'y' ? C.hl : m === 'n' ? C.ink : m === 'v' ? '#e0452f' : C.paper;
+  x.fill();
+  x.lineWidth = 2;
+  x.strokeStyle = C.ink;
+  x.stroke();
+  x.lineWidth = lw;
+  x.beginPath();
+  if (m === 'y') {
+    x.strokeStyle = C.ink;
+    x.moveTo(cx + s * 0.27, cy + s * 0.52); x.lineTo(cx + s * 0.43, cy + s * 0.68); x.lineTo(cx + s * 0.74, cy + s * 0.34);
+  } else if (m === 'n') {
+    x.strokeStyle = '#ffffff';
+    x.moveTo(cx + s * 0.3, cy + s * 0.5); x.lineTo(cx + s * 0.7, cy + s * 0.5);
+  } else if (m === 'v') {
+    x.strokeStyle = '#ffffff';
+    x.moveTo(cx + s * 0.3, cy + s * 0.3); x.lineTo(cx + s * 0.7, cy + s * 0.7);
+    x.moveTo(cx + s * 0.7, cy + s * 0.3); x.lineTo(cx + s * 0.3, cy + s * 0.7);
+  } else {
+    // a camera: body, viewfinder bump, lens
+    x.strokeStyle = C.ink;
+    x.lineWidth = Math.max(1.5, s * 0.07);
+    rr(x, cx + s * 0.2, cy + s * 0.35, s * 0.6, s * 0.4, s * 0.06);
+    x.moveTo(cx + s * 0.38, cy + s * 0.35); x.lineTo(cx + s * 0.43, cy + s * 0.26); x.lineTo(cx + s * 0.57, cy + s * 0.26); x.lineTo(cx + s * 0.62, cy + s * 0.35);
+    x.stroke();
+    x.beginPath();
+    x.arc(cx + s / 2, cy + s * 0.55, s * 0.11, 0, Math.PI * 2);
+  }
+  x.stroke();
 }
 
 export function canvasBlob(cv: HTMLCanvasElement): Promise<Blob> {
@@ -311,8 +408,17 @@ export async function copyImage(i: ShareInfo): Promise<'copied' | 'downloaded'> 
       return 'copied';
     } catch { /* fall back to a download */ }
   }
+  return saveBlob(i, await blob);
+}
+
+/** save the ticket image as a PNG file */
+export async function downloadImage(i: ShareInfo): Promise<'downloaded'> {
+  return saveBlob(i, await drawTicket(i).then(canvasBlob));
+}
+
+function saveBlob(i: ShareInfo, blob: Blob): 'downloaded' {
   const name = (i.title.replace(/[^a-z0-9]+/gi, '-').replace(/^-|-$/g, '').toLowerCase() || 'daily-ticket') + '.png';
-  const url = URL.createObjectURL(await blob);
+  const url = URL.createObjectURL(blob);
   const a = document.createElement('a');
   a.href = url;
   a.download = name;

@@ -929,3 +929,12 @@ details.howto[open] summary { border-bottom: 1px solid var(--hairline); }
 }
 .pc-skip { background: none; border: 0; text-decoration: underline; text-underline-offset: 3px; }
 .pc-skip:hover:not(:disabled) { color: var(--ink); }
+
+/* end card: Share opens Download / Copy right under the button */
+.share-menu { position: absolute; top: calc(100% + 6px); left: 0; min-width: 100%; z-index: 3; display: grid; grid-template-columns: 1fr 1fr; gap: 4px; padding: 4px; border-radius: var(--r-input); background: var(--paper); border: 1px solid var(--ink); animation: menu-in 0.18s ease both; }
+@keyframes menu-in { from { opacity: 0; transform: translateY(-4px); } to { opacity: 1; transform: none; } }
+.share-menu button { min-height: 42px; padding: 0 16px; white-space: nowrap; display: inline-flex; align-items: center; justify-content: center; gap: 8px; border: 0; border-radius: var(--r-btn); background: var(--bone); }
+.share-menu button:hover { background: var(--hl); }
+@media (prefers-reduced-motion: reduce) { .share-menu { animation: none; } }
+/* room under the actions while the menu is open, so the card can scroll to show all of it */
+.eh-acts:has(.share-menu) { margin-bottom: 60px; }

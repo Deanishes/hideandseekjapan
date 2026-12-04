@@ -182,8 +182,29 @@ function publishRetained(entries) {
     console.log(name, 'copied:\n' + txt);
     if (!txt.includes('hideandseekjapan.com') || txt.includes(hideSt.en) || txt.includes(hideSt.ja)) fail('bad share text');
     if (!/🟨|⬛/.test(txt) || !txt.includes('🚃')) fail('share text has no squares or rides');
-    // share: the ticket image goes on the clipboard, with a tooltip
+    // share: a menu with Download and Copy under the button
     await P.getByRole('button', { name: /^Share$/ }).click();
+    const menu = P.getByRole('menu', { name: 'Share your ticket' });
+    await menu.waitFor();
+    const opts = await menu.getByRole('menuitem').allInnerTexts();
+    if (opts.join() !== 'Download,Copy') fail('share menu: ' + opts);
+    const mb = await menu.boundingBox(), sb = await P.getByRole('button', { name: /^Share$/ }).boundingBox();
+    if (mb.y < sb.y + sb.height - 1) fail('share menu is not under the button');
+    await P.screenshot({ path: `${OUT}feat-share-menu-${name}.png` });
+    // Escape closes it; Download saves a PNG
+    await P.keyboard.press('Escape');
+    if (await menu.count()) fail('Escape did not close the share menu');
+    if (!(await P.locator('.modal.end-card').count())) fail('Escape closed the end card too');
+    await P.getByRole('button', { name: /^Share$/ }).click();
+    const [dl] = await Promise.all([P.waitForEvent('download'), menu.getByRole('menuitem', { name: 'Download' }).click()]);
+    await dl.saveAs(`${OUT}feat-share-download-${name}.png`);
+    console.log(name, 'downloaded', dl.suggestedFilename(), fs.statSync(`${OUT}feat-share-download-${name}.png`).size, 'bytes');
+    if (!/\.png$/.test(dl.suggestedFilename())) fail('download name');
+    await P.locator('.tip', { hasText: 'Image saved' }).waitFor({ timeout: 10000 });
+    await P.locator('.tip').waitFor({ state: 'detached', timeout: 5000 });
+    // Copy: the ticket image goes on the clipboard, with a tooltip
+    await P.getByRole('button', { name: /^Share$/ }).click();
+    await menu.getByRole('menuitem', { name: 'Copy' }).click();
     await P.locator('.tip', { hasText: 'Copied to Clipboard' }).waitFor({ timeout: 10000 });
     await P.screenshot({ path: `${OUT}feat-share-tip-${name}.png` });
     const png = await P.evaluate(async () => {
