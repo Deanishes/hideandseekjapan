@@ -201,8 +201,8 @@ describe('engine', () => {
     for (const lq of letterQuestions(E, g)) expect(g.candidates.some((c) => lq.answer(S[c]) === 'y')).toBe(true);
   });
 
-  it('daily hunts all start at Tokyo Station', () => {
-    for (const d of ['2026-11-28', '2026-12-01', '2026-12-03']) expect(newGame(data, 'daily', 'medium', 'daily:' + d).start).toBe(tokyoStation(data));
+  it('daily hunts before the start-city rotation start at Tokyo Station (apart from #3 to #5)', () => {
+    for (const d of ['2026-12-01', '2026-12-03']) expect(newGame(data, 'daily', 'medium', 'daily:' + d).start).toBe(tokyoStation(data));
     expect(S[tokyoStation(data)].en).toBe('Tokyo');
   });
 

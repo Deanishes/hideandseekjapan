@@ -3,7 +3,7 @@ import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { majorAirportsOnly, type GameData, type Station } from '../data';
 import { buildNetwork } from '../routing';
-import { newGame, ask, buildQuestions, askContext, shortestTree, perfectTime, finalTime, type Engine } from '../game';
+import { newGame, dailyStart, dailyStartCity, tokyoStation, archiveDates, START_CITIES, START_EPOCH, ask, buildQuestions, askContext, shortestTree, perfectTime, finalTime, type Engine } from '../game';
 import { PERSONAS, PERSONA_EPOCH, PERSONA_IDS, PERSONA_MIN, dailyPersona, personaPool, practicePersona } from '../persona';
 import { beatPercent, cleanEntry, cleanName, ranked, removedAt, MAX_FINAL, NAME_MAX } from '../../board';
 import { marks, shareInfo, shareText } from '../../ui/share';
@@ -22,13 +22,49 @@ const data = load();
 const E: Engine = { data, net: buildNetwork(data) };
 const S = data.stations;
 
+describe('daily start cities', () => {
+  it('#3 to #5 start outside Tokyo, every other day before the rotation starts in Tokyo', () => {
+    const moved: Record<string, string> = { '2026-11-26': '大阪', '2026-11-27': '仙台', '2026-11-28': '広島' };
+    for (const d of archiveDates('2026-12-04')) {
+      const g = newGame(data, 'daily', 'medium', 'daily:' + d);
+      if (moved[d]) {
+        expect(S[g.start].ja).toBe(moved[d]);
+        expect(g.hide).not.toBe(g.start);
+      } else expect(g.start).toBe(tokyoStation(data));
+    }
+  });
+  it('from the rotation start, every city once per 11 days, never twice in a row, never Tokyo first', () => {
+    const days = archiveDates('2027-12-31').filter((d) => d >= START_EPOCH).reverse();
+    expect(START_CITIES[dailyStartCity(days[0])].en).not.toBe('Tokyo');
+    const n = START_CITIES.length;
+    for (let i = 0; i + n <= days.length; i += n) {
+      expect(new Set(days.slice(i, i + n).map(dailyStartCity)).size).toBe(n);
+    }
+    for (let i = 1; i < days.length; i++) expect(dailyStartCity(days[i])).not.toBe(dailyStartCity(days[i - 1]));
+  });
+  it('every start city is a real, playable main station, with a hide at least 30 km away', () => {
+    for (let i = 0; i < START_CITIES.length; i++) {
+      const id = i === 0 ? tokyoStation(data) : data.playable.filter((x) => S[x].ja === START_CITIES[i].station)[0];
+      expect(id, START_CITIES[i].en).toBeDefined();
+      expect(data.playable).toContain(id);
+    }
+    for (const d of archiveDates('2026-12-20').filter((x) => x >= START_EPOCH)) {
+      const g = newGame(data, 'daily', 'medium', 'daily:' + d);
+      expect(g.start).toBe(dailyStart(data, d));
+      expect(g.here).toBe(g.start);
+      expect(g.candidates).not.toContain(g.start);
+    }
+  });
+});
+
 describe('hider personalities', () => {
   it('dailies before the first personality day keep their hiding spot', () => {
-    // recorded before personalities were added
-    const before: [string, number][] = [['2026-12-04', 4554], ['2026-12-03', 5944], ['2026-12-02', 5956], ['2026-12-01', 5270], ['2026-11-30', 7767], ['2026-11-29', 1989], ['2026-11-28', 5607], ['2026-11-27', 7404], ['2026-11-26', 3573], ['2026-11-25', 213], ['2026-11-24', 1741]];
+    // recorded before personalities were added (#3 to #5 moved to other cities later, so they are not listed)
+    const before: [string, number][] = [['2026-12-04', 4554], ['2026-12-03', 5944], ['2026-12-02', 5956], ['2026-12-01', 5270], ['2026-11-30', 7767], ['2026-11-29', 1989], ['2026-11-25', 213], ['2026-11-24', 1741]];
     for (const [d, hide] of before) {
       const g = newGame(data, 'daily', 'medium', 'daily:' + d);
       expect(g.hide).toBe(hide);
+      expect(g.start).toBe(tokyoStation(data));
       expect(g.persona).toBeUndefined();
     }
     expect(PERSONA_EPOCH > '2026-12-04').toBe(true);

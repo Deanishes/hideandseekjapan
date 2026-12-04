@@ -1,7 +1,7 @@
 import { useEffect, useState } from 'react';
 import { track } from './analytics';
 import { loadData } from './engine/data';
-import { jstDateKey, newGame, type Difficulty, type Engine, type GameState } from './engine/game';
+import { dailyStart, jstDateKey, newGame, type Difficulty, type Engine, type GameState } from './engine/game';
 import { buildNetwork } from './engine/routing';
 import { clearGame, loadGame } from './storage';
 import Game from './ui/Game';
@@ -40,7 +40,9 @@ export default function App() {
 
   const startDaily = (dateKey: string) => {
     const slot = `daily:${dateKey}`;
-    const saved = loadGame(slot);
+    let saved = loadGame(slot);
+    // a game saved before this day's start city changed (#3 to #5 moved off Tokyo) starts again from the new city
+    if (saved && saved.status === 'playing' && saved.start !== dailyStart(engine.data, dateKey)) { clearGame(slot); saved = null; }
     if (!saved) track('daily-start', { today: dateKey === jstDateKey() });
     setScreen({ kind: 'game', slot, state: saved ?? newGame(engine.data, 'daily', 'medium', slot) });
   };
@@ -68,15 +70,12 @@ export default function App() {
       />
     );
   }
-  const practiceSaved = loadGame('practice');
   return (
     <Home
       engine={engine}
       today={today}
-      practiceSaved={practiceSaved}
       onDaily={startDaily}
       onPractice={startPractice}
-      onResumePractice={() => practiceSaved && setScreen({ kind: 'game', slot: 'practice', state: practiceSaved })}
       onVersus={() => setScreen({ kind: 'versus', code: null })}
     />
   );

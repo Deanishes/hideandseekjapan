@@ -6,7 +6,7 @@
 .hx .sr { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); }
 .hx-top { display: flex; align-items: center; justify-content: space-between; height: 64px; }
 .hx-top .brand { font-size: 18px; letter-spacing: -0.01em; }
-.hx-streak { font-size: 13px; padding: 4px 10px; border-radius: 999px; background: var(--hl); }
+.hx-streak { display: inline-flex; align-items: center; min-height: 36px; padding: 0 12px; font-size: 14px; border-radius: var(--r-btn); background: var(--hl); color: var(--ink); border: 0; white-space: nowrap; }
 
 /* shared: how to play as a definition list, not cards */
 .hx-how { border-top: 1px solid var(--ink); margin: 56px 0 0; }
@@ -25,6 +25,15 @@
 .hx-c .hx-top { border-bottom: 1px solid var(--hairline); }
 .hx-c-hero { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1.1fr); gap: clamp(24px, 4vw, 64px); align-items: center; padding: clamp(32px, 6vw, 80px) 0 40px; }
 .hx-c h1 { font-size: clamp(40px, 5.6vw, 76px); }
+/* the start city in the headline: names roll up like a departure board and settle on today's */
+.city-roll { display: inline-grid; vertical-align: baseline; clip-path: inset(-0.1em -0.2em 0 -0.2em); }
+.city-roll > span { grid-area: 1 / 1; }
+.city-roll .cr-label { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
+.city-roll .cr-ghost { visibility: hidden; }
+.city-roll .cr-name { text-decoration: underline; text-decoration-color: var(--hl); text-decoration-thickness: 0.16em; text-underline-offset: 0.06em; text-decoration-skip-ink: none; }
+.city-roll.rolling .cr-name { animation: cr-in 110ms var(--ease, ease-out) both; }
+@keyframes cr-in { from { transform: translateY(0.55em); opacity: 0; } to { transform: none; opacity: 1; } }
+@media (prefers-reduced-motion: reduce) { .city-roll.rolling .cr-name { animation: none; } }
 .hx-c-copy p { font-size: 17px; color: #3b3a39; max-width: 44ch; margin: 20px 0 0; }
 
 .ticket { --notch: 10px; --stub-w: 190px; display: grid; grid-template-columns: minmax(0, 1fr) var(--stub-w); background: var(--paper); border: 1px solid var(--line-strong); border-radius: var(--r-card); position: relative; overflow: hidden;
@@ -78,6 +87,7 @@ dl.t-meta dd { margin: 2px 0 0; font-variant-numeric: tabular-nums; white-space:
 .stub:hover { background: var(--paper); }
 .stub .n { font-size: 17px; font-variant-numeric: tabular-nums; }
 .stub .d { color: var(--ash); font-size: 14px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.stub .d .from { display: block; color: var(--ink); overflow: hidden; text-overflow: ellipsis; }
 .stub .s { font-size: 13px; display: inline-flex; align-items: center; gap: 6px; padding: 2px 10px; border-radius: 999px; border: 1px solid var(--hairline); background: var(--paper); white-space: nowrap; }
 .stub .s .punch { position: static; width: 8px; height: 8px; background: var(--hl); box-shadow: none; }
 .stub.done .s { background: var(--ink); color: var(--paper); border-color: var(--ink); }
@@ -139,7 +149,7 @@ dl.t-meta dd { margin: 2px 0 0; font-variant-numeric: tabular-nums; white-space:
 .hx-fb .lead a { color: var(--ink); text-decoration: underline; text-underline-offset: 3px; }
 .hx-top .row { flex-wrap: nowrap; gap: 8px; flex: none; }
 .hx-top .brand { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-@media (max-width: 480px) { .hx-top .row .btn.sm { padding: 0 10px; } .hx-top .hx-lbl { display: none; } .hx-top .brand { font-size: 15px; } }
+@media (max-width: 480px) { .hx-top:has(.hx-streak) .brand span { display: none; } .hx-top .row .btn.sm { padding: 0 10px; } .hx-top .hx-lbl { display: none; } .hx-top .brand { font-size: 15px; } }
 
 /* dark mode (Settings) */
 [data-theme='dark'] .hx { scrollbar-color: #4a4946 var(--bone); }

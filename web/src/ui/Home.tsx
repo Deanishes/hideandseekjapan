@@ -1,7 +1,7 @@
-// Home: the daily hunt as a train ticket from Tokyo to a secret destination.
+// Home: the daily hunt as a train ticket from the day's start city to a secret destination.
 import { useEffect, useRef, useState, type ReactNode } from 'react';
 import { fmtTime } from '../engine/data';
-import { archiveDates, dailyNumber, newGame, perfectTime, type Medal, type Difficulty, type Engine, type GameState } from '../engine/game';
+import { START_CITIES, archiveDates, dailyNumber, dailyStart, dailyStartCity, newGame, perfectTime, type Medal, type Difficulty, type Engine } from '../engine/game';
 import { dailyResults, loadGame, streak } from '../storage';
 import Icon from './Icon';
 import { MedalBadge } from './Game';
@@ -14,10 +14,8 @@ import '../home.css';
 interface HomeProps {
   engine: Engine;
   today: string;
-  practiceSaved: GameState | null;
   onDaily: (dateKey: string) => void;
   onPractice: (d: Difficulty) => void;
-  onResumePractice: () => void;
   onVersus: () => void;
 }
 
@@ -58,6 +56,8 @@ function useHome(p: HomeProps) {
     past: days.filter((d) => d !== p.today),
     status,
     todayStatus: status(p.today),
+    city: START_CITIES[dailyStartCity(p.today)],
+    from: p.engine.data.stations[dailyStart(p.engine.data, p.today)],
   };
 }
 
@@ -120,9 +120,9 @@ function Info({ open, onClose, n }: { open: boolean; onClose: () => void; n: str
           <button className="btn sm ghost icon-only" onClick={onClose} aria-label="Close"><Icon name="close" size={18} /></button>
         </header>
         <section>
-          <p className="lead">A hide-and-seek game across the Japanese rail network. It&rsquo;s simple: someone hides at one of {n} stations; you start at Tokyo, ask questions and ride trains to narrow it down, and win by reaching their station in as little game time as you can.</p>
-          <p>This web game was created with love, from over a decade of travelling around Japan by train, car and boat. The game is inspired by the Hide and Seek format of <Ext href="https://www.youtube.com/@jetlagthegame">Jet Lag: The Game</Ext>, adapted for one player against the clock, or multiple friends online.</p>
-          <p>Built by hand. Loljks, it&rsquo;s with <Ext href="https://claude.com/claude-code">Claude Code</Ext>, JTG wikipedia, and UI design frameworks and some designed elements in Adobe.</p>
+          <p className="lead">A hide-and-seek game across the Japanese rail network. It&rsquo;s simple: someone hides at one of near 9000 stations. You ask questions, ask for pictures, and ride trains to narrow it down, and win by reaching their station in as little game time as you can.</p>
+          <p>This web game was inspired from over a decade of travelling around Japan and the game format within <Ext href="https://www.youtube.com/@jetlagthegame">Jet Lag: The Game</Ext>, adapted for one player against the clock, or up to eight friends online.</p>
+          <p>Built by hand (Loljks). It&rsquo;s with <Ext href="https://claude.com/claude-code">Claude Code</Ext>, JTG Rule Inspiration, and personal graphic design.</p>
           <div className="social">
             <a className="btn sm ghost" href="https://www.instagram.com/deancookcreative/" target="_blank" rel="noopener noreferrer"><Icon name="instagram" size={16} />Instagram · deancookcreative</a>
             <a className="btn sm ghost" href="https://x.com/Deanishes" target="_blank" rel="noopener noreferrer"><Icon name="external" size={16} />Twitter · @Deanishes</a>
@@ -200,6 +200,42 @@ function PersonaLine({ today }: { today: string }) {
 }
 
 const ARCHIVE_SHOWN = 5;
+
+/** the start city in the headline: rolls through the cities like a departure board, then settles on today's,
+ * and rolls again now and then so you can see the hunts start all over Japan. Still with reduced motion. */
+function CityRoll({ city }: { city: string }) {
+  const names = START_CITIES.map((c) => c.en);
+  const [shown, setShown] = useState(city);
+  const [rolling, setRolling] = useState(false);
+  useEffect(() => {
+    if (reducedMotion()) { setShown(city); return; }
+    let timers: ReturnType<typeof setTimeout>[] = [];
+    const roll = () => {
+      setRolling(true);
+      // a run of other cities, slowing down, ending on today's
+      const start = Math.floor(Math.random() * names.length);
+      const steps = 12;
+      let at = 0;
+      for (let i = 0; i < steps; i++) {
+        at += 70 + i * i * 4;
+        const name = i === steps - 1 ? city : names[(start + i) % names.length] === city ? names[(start + i + 1) % names.length] : names[(start + i) % names.length];
+        timers.push(setTimeout(() => setShown(name), at));
+      }
+      timers.push(setTimeout(() => setRolling(false), at + 50));
+    };
+    roll();
+    const again = setInterval(() => { timers.forEach(clearTimeout); timers = []; roll(); }, 9000);
+    return () => { clearInterval(again); timers.forEach(clearTimeout); };
+  }, [city]);
+  return (
+    <span className={'city-roll' + (rolling ? ' rolling' : '')}>
+      <span className="cr-label">{city}</span>
+      {/* every name stacked invisibly: the space is as wide as the longest, so the headline never jumps */}
+      {names.map((n) => <span key={n} className="cr-ghost" aria-hidden="true">{n}</span>)}
+      <span className="cr-name" key={shown} aria-hidden="true">{shown}</span>
+    </span>
+  );
+}
 
 /** what the secret destination might look like: cycles while you decide */
 const MOTIFS = ['torii', 'fuji', 'sakura', 'shrine', 'castle', 'pagoda', 'onsen', 'shinkansen', 'lantern', 'bridge'];
@@ -302,17 +338,17 @@ export default function Home(p: HomeProps) {
         {lb && <HomeBoard engine={p.engine} today={p.today} onClose={() => setLb(false)} />}
         <section className="hx-c-hero" aria-labelledby="hx-c-title">
           <div className="hx-c-copy">
-            <h1 id="hx-c-title">It&rsquo;s time to seek, your ticket starts in Tokyo</h1>
+            <h1 id="hx-c-title">It&rsquo;s time to seek, your ticket starts in <CityRoll city={h.city.en} /></h1>
             <p>Someone is hiding at one of {h.n} stations across Japan. Ask questions, ride the network and find them in as little game time as you can.</p>
           </div>
-          <article ref={tilt} className="ticket main" aria-label={`Daily hunt ${h.no}: Tokyo to an unknown station`}>
+          <article ref={tilt} className="ticket main" aria-label={`Daily hunt ${h.no}: ${h.from.en} to an unknown station`}>
             <div className="t-body">
               <div className="t-head"><span>Daily hunt #{h.no}</span><span className="jp">乗車券</span></div>
               <div className="t-route">
                 <div className="stop">
                   <span className="lbl">From</span>
-                  <span className="ja jp">東京</span>
-                  <span className="en">Tokyo</span>
+                  <span className="ja jp">{h.from.ja}</span>
+                  <span className="en">{h.from.en}</span>
                 </div>
                 <div className="line" aria-hidden="true"><Icon name="ride" size={22} /></div>
                 <div className="stop to">
@@ -340,17 +376,16 @@ export default function Home(p: HomeProps) {
           <article className="ticket dark">
             <div className="t-body">
               <h2 className="t-title">Multiplayer Mode</h2>
-              <p>Hide from your friend(s) starting from Tokyo, and taking it in turns to hide from the found locations.</p>
+              <p>Hide from your friend(s), taking it in turns to hide in locations across Japan. Win by hiding for the longest</p>
             </div>
             <div className="t-stub"><button className="btn primary" onClick={p.onVersus}>Open a room</button><button className="btn join-btn" onClick={p.onVersus}>Join room</button></div>
           </article>
           <article className="ticket">
             <div className="t-body">
               <h2 className="t-title">Practice</h2>
-              <p>A random start and hiding spot. Easy hides at big stations; Hard can be any of the {h.n}.</p>
+              <p>Practice from a random starting location. Easy hides in big stations, where hard can be anywhere across Japan</p>
             </div>
             <div className="t-stub col">
-              {p.practiceSaved?.status === 'playing' && <button className="btn sm primary" onClick={p.onResumePractice}>Resume · {fmtTime(p.practiceSaved.time)}</button>}
               <button className="btn sm" onClick={() => p.onPractice('easy')}>Easy</button>
               <button className="btn sm" onClick={() => p.onPractice('medium')}>Medium</button>
               <button className="btn sm" onClick={() => p.onPractice('hard')}>Hard</button>
@@ -361,7 +396,7 @@ export default function Home(p: HomeProps) {
         <section className="hx-c-arch" aria-labelledby="hx-c-arch">
           <div className="arch-head">
             <h2 id="hx-c-arch">Previous Days Archive</h2>
-            <span className="muted small">{h.past.length} earlier hunts, all from Tokyo Station</span>
+            <span className="muted small">{h.past.length} earlier hunts</span>
           </div>
           <div className="stubs">
             {past.map((d) => {
@@ -369,7 +404,7 @@ export default function Home(p: HomeProps) {
               return (
                 <button key={d} className={'stub ' + s.kind} onClick={() => p.onDaily(d)}>
                   <span className="n">#{dailyNumber(d)}</span>
-                  <span className="d">{fmtDate(d)}</span>
+                  <span className="d">{fmtDate(d)}<span className="from">{START_CITIES[dailyStartCity(d)].en}</span></span>
                   <span className="s">{s.kind === 'done' && <span className="punch" aria-hidden="true" />}{s.medal && <MedalBadge medal={s.medal} small />}{s.text}</span>
                 </button>
               );

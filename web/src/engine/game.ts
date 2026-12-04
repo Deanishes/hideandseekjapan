@@ -133,10 +133,57 @@ export function archiveDates(today: string): string[] {
   return out;
 }
 
-/** Tokyo Station: the start of every daily hunt and of 1v1 matches */
+/** Tokyo Station: the start of 1v1 matches and of the early daily hunts */
 export function tokyoStation(data: GameData): number {
   const t = data.playable.find((id) => data.stations[id].ja === '東京' && data.stations[id].modes.includes('shinkansen'));
   return t ?? data.playable[0];
+}
+
+/** the cities a daily hunt can start from: the main station of each, found by its Japanese name */
+export const START_CITIES: { en: string; ja: string; station: string }[] = [
+  { en: 'Tokyo', ja: '東京', station: '東京' },
+  { en: 'Sendai', ja: '仙台', station: '仙台' },
+  { en: 'Nagoya', ja: '名古屋', station: '名古屋' },
+  { en: 'Osaka', ja: '大阪', station: '大阪' },
+  { en: 'Kyoto', ja: '京都', station: '京都' },
+  { en: 'Nara', ja: '奈良', station: '奈良' },
+  { en: 'Hiroshima', ja: '広島', station: '広島' },
+  { en: 'Fukuoka', ja: '福岡', station: '博多' },
+  { en: 'Kanazawa', ja: '金沢', station: '金沢' },
+  { en: 'Niigata', ja: '新潟', station: '新潟' },
+  { en: 'Kagoshima', ja: '鹿児島', station: '鹿児島中央' },
+];
+/** from this day the daily start rotates through START_CITIES; earlier days start in Tokyo */
+export const START_EPOCH = '2026-12-05';
+/** earlier days moved off Tokyo by hand (no results had been recorded for them) */
+const START_OVERRIDES: Record<string, string> = { '2026-11-26': 'Osaka', '2026-11-27': 'Sendai', '2026-11-28': 'Hiroshima' };
+
+/** which START_CITIES entry a daily starts from: each block of 11 days visits every city once,
+ * in a seeded order that never repeats a city across the join of two blocks */
+export function dailyStartCity(dateKey: string): number {
+  const byName = (en: string) => START_CITIES.findIndex((c) => c.en === en);
+  if (START_OVERRIDES[dateKey]) return byName(START_OVERRIDES[dateKey]);
+  if (dateKey < START_EPOCH) return 0;
+  const n = START_CITIES.length;
+  const day = Math.round((Date.parse(dateKey + 'T00:00:00Z') - Date.parse(START_EPOCH + 'T00:00:00Z')) / 86400000);
+  const block = (b: number): number[] => {
+    const order = new Rng(hashSeed('start:' + b)).shuffle(START_CITIES.map((_, i) => i));
+    // the first day of the rotation is never Tokyo (the days before it all were)
+    const prevLast = b === 0 ? 0 : block(b - 1).at(-1)!;
+    if (order[0] === prevLast) [order[0], order[1]] = [order[1], order[0]];
+    return order;
+  };
+  return block(Math.floor(day / n))[day % n];
+}
+
+/** the station a daily hunt starts from */
+export function dailyStart(data: GameData, dateKey: string): number {
+  const c = START_CITIES[dailyStartCity(dateKey)];
+  if (c.en === 'Tokyo') return tokyoStation(data);
+  const S = data.stations;
+  // the busiest station of that name (Osaka: the JR station at Umeda)
+  const ids = data.playable.filter((id) => S[id].ja === c.station).sort((a, b) => (S[b].pax ?? 0) - (S[a].pax ?? 0));
+  return ids[0] ?? tokyoStation(data);
 }
 
 export function newGame(data: GameData, mode: GameMode, difficulty: Difficulty, seedKey: string): GameState {
@@ -144,7 +191,7 @@ export function newGame(data: GameData, mode: GameMode, difficulty: Difficulty, 
   const S = data.stations;
   const hubs = data.playable.filter((id) => (S[id].pax ?? 0) >= 30000);
   const randomStart = rng.pick(hubs);
-  const start = mode === 'daily' ? tokyoStation(data) : randomStart;
+  const start = mode === 'daily' ? dailyStart(data, seedKey.replace('daily:', '')) : randomStart;
   const pool = data.playable.filter((id) => (S[id].pax ?? 0) >= POOLS[difficulty] && id !== start && stDist(S[id], S[start]) >= 30);
   // the computer hider's personality narrows the pool (dailies before PERSONA_EPOCH have none: same spot as before)
   const persona = mode === 'daily' ? dailyPersona(seedKey.replace('daily:', '')) : mode === 'practice' ? practicePersona(seedKey) : null;
