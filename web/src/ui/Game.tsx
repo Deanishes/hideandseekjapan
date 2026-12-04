@@ -202,6 +202,9 @@ export default function Game({ engine: E, initial, slot, onExit, onNewPractice, 
   const [hoverKey, setHoverKey] = useState<string | null>(null);
   const [answer, setAnswer] = useState<Answer | null>(null);
   const [dest, setDest] = useState<number | null>(null);
+  // the ride card's journey legs: folded on phones until asked for
+  const [legsOpen, setLegsOpen] = useState(false);
+  useEffect(() => setLegsOpen(false), [dest]);
   const [query, setQuery] = useState('');
   const [powerSel, setPowerSel] = useState<number | null>(null);
   const [toast, setToast] = useState<{ text: string; good?: boolean } | null>(null);
@@ -742,7 +745,7 @@ export default function Game({ engine: E, initial, slot, onExit, onNewPractice, 
                     ? <div className="final-note"><Icon name="eye" size={16} />From the window: this ride checks {ws.swept.size + (ws.spotted != null ? 1 : 0)} possible station{ws.swept.size + (ws.spotted != null ? 1 : 0) > 1 ? 's' : ''} on the way.</div>
                     : null;
                 })()}
-                <ul className="legs">
+                <ul className={'legs' + (legsOpen ? '' : ' folded')} id="ride-legs">
                   {journey.legs.map((l, i) => {
                     const L = l.line >= 0 ? E.data.lines[l.line] : null;
                     return (
@@ -757,7 +760,12 @@ export default function Game({ engine: E, initial, slot, onExit, onNewPractice, 
                     );
                   })}
                 </ul>
-                <button className="btn primary" onClick={doRide}><Icon name="ride" size={18} />Ride · +{fmtTime(rm.total)}</button>
+                <div className="row ride-actions">
+                  <button className="btn primary" onClick={doRide}><Icon name="ride" size={18} />Ride · +{fmtTime(rm.total)}</button>
+                  <button className="btn legs-toggle" aria-expanded={legsOpen} aria-controls="ride-legs" onClick={() => setLegsOpen(!legsOpen)}>
+                    <Icon name="chevron" size={16} />{legsOpen ? 'Hide journey' : 'Show detailed journey'}
+                  </button>
+                </div>
               </>
             );
           })()}

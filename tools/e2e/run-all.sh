@@ -10,7 +10,7 @@ if ! (exec 3<>/dev/tcp/127.0.0.1/8883) 2>/dev/null; then
   (cd "$ROOT/tools/relay" && nohup node broker.cjs > /tmp/hsj-relay.log 2>&1 &)
 fi
 sleep 3
-for t in home info feedback notes countdown duel first-hider group group-notes settings team timer features solo-timer; do
+for t in home info feedback notes countdown duel first-hider group group-notes settings team timer features solo-timer mobile; do
   echo "== $t"
   if ! timeout 400 node "$HERE/$t.cjs" > "/tmp/hsj-e2e-$t.log" 2>&1; then tail -20 "/tmp/hsj-e2e-$t.log"; echo "FAILED: $t"; exit 1; fi
   grep -v "^\s*'\s*-" "/tmp/hsj-e2e-$t.log" | tail -4 || true

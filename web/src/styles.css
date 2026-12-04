@@ -811,3 +811,27 @@ details.howto[open] summary { border-bottom: 1px solid var(--hairline); }
 @keyframes tip-in { from { opacity: 0; transform: translate(-50%, 4px); } to { opacity: 1; transform: translate(-50%, 0); } }
 @media (prefers-reduced-motion: reduce) { .end-photo:not(.in)::before { animation: none; } .tip { animation: none; } }
 @media (max-width: 440px) { .stats b { font-size: 19px; white-space: nowrap; } .stats div { padding: 10px; } }
+
+/* ---- phone polish: tabs in even columns, a dock that never scrolls up and down, zoom in line with the side buttons, a compact ride card */
+.tabs { display: grid; grid-auto-flow: column; grid-auto-columns: 1fr; }
+.tab { justify-content: center; }
+.strip { overflow-y: hidden; overscroll-behavior-x: contain; touch-action: pan-x; }
+.legs-toggle { display: none; }
+.legs-toggle svg { transition: transform var(--t); }
+.legs-toggle[aria-expanded='true'] svg { transform: rotate(180deg); }
+@media (max-width: 560px) {
+  .tab .lbl-long { display: inline; }
+  .tabs:has(.tab:nth-child(4)) .tab svg { display: none; }
+  .dock-top { padding: 8px 12px 4px; }
+  .tile { min-height: 0; max-height: none; padding: 8px 10px; gap: 4px; }
+  .strip { padding-bottom: 2px; }
+}
+@media (max-width: 700px) {
+  .maplibregl-ctrl-top-right .maplibregl-ctrl { margin: 10px 10px 0 0 !important; }
+  .maplibregl-ctrl-group button { width: 38px !important; height: 38px !important; }
+  .map-side { top: 170px; }
+  .focus .legs.folded { display: none; }
+  .legs-toggle { display: inline-flex; }
+  .ride-actions { flex-wrap: nowrap; gap: 8px; margin-top: 8px; }
+  .ride-actions .btn { flex: 1; justify-content: center; padding-left: 10px; padding-right: 10px; white-space: nowrap; font-size: 14px; }
+}
