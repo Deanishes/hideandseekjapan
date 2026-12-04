@@ -94,7 +94,36 @@ function powerMessage(l: Extract<LogEntry, { t: 'power' }>): string {
 type Tab = 'ask' | 'ride' | 'powers' | 'final';
 type FinalSub = 'window' | 'letters' | 'split';
 type Explain = { kind: 'hider'; card: CardKind; blocked?: boolean } | { kind: 'power'; card: SeekerKind };
-interface Answer { title: string; a: string; cls: 'yes' | 'no' | 'veto' | 'photo'; sub: string; rewards: number; lost: number; photo?: Photo }
+/** what else a question set off: curses the hider played (or the Shield blocked) because of it */
+interface After { card: CardKind; blocked?: boolean; detail?: string }
+interface Answer { title: string; a: string; cls: 'yes' | 'no' | 'veto' | 'photo'; sub: string; rewards: number; lost: number; photo?: Photo; after?: After[] }
+
+const CAT_LABEL: Record<string, string> = { radar: 'Radar', matching: 'Same as mine?', measuring: 'Closer than me?', transit: 'Transit', city: 'City', thermo: 'Thermometer' };
+/** a curse in the seeker's own terms: what it does to them now */
+export function curseEffect(card: CardKind, detail?: string): string {
+  switch (card) {
+    case 'cancelled': return 'your next ride takes 45 min longer.';
+    case 'signal': return 'waiting times on your next ride are doubled.';
+    case 'slow': return 'your next ride takes 50% longer.';
+    case 'missed': return 'your next ride costs +15 min for each train you board.';
+    case 'toll': return 'your next question or photo costs double.';
+    case 'camera': return 'photos are locked for your next 3 questions.';
+    case 'lost': return '+20 min on your time, straight away.';
+    case 'amnesia': return `${detail ? CAT_LABEL[detail] ?? detail : 'one category of'} questions are locked for your next 3 questions.`;
+    default: return CARD_INFO[card].text;
+  }
+}
+/** an effect on the seeker in the top bar; tapping it says what it does (on phones only the icon shows) */
+function Fx({ bad, icon, label, explain, onTap }: { bad?: boolean; icon: string; label: string; explain: string; onTap: (t: { text: string; good?: boolean }) => void }) {
+  return (
+    <button type="button" className={'fx ' + (bad ? 'bad' : 'good')} title={explain} aria-label={explain} onClick={() => onTap({ text: explain, good: !bad })}>
+      <Icon name={icon} size={14} /><span className="lbl">{label}</span>
+    </button>
+  );
+}
+
+/** a log batch that has an answer in it: its curses are shown in the answer card, not as pop-ups */
+const answered = (batch: LogEntry[]) => batch.some((x) => x.t === 'ask' || x.t === 'photo' || x.t === 'veto');
 
 /** the chime for arriving at a station: its region's melody, played the way of the line you came in on */
 export function chimeFor(e: Engine, to: number, legs?: { line: number }[]): { region: number; line: number } {
@@ -215,6 +244,9 @@ export default function Game({ engine: E, initial, slot, onExit, onNewPractice, 
   const [query, setQuery] = useState('');
   const [powerSel, setPowerSel] = useState<number | null>(null);
   const [toast, setToast] = useState<{ text: string; good?: boolean } | null>(null);
+  // the power picker waits until the answer card is closed, or until "Pick your power" is pressed
+  const [pickNow, setPickNow] = useState(false);
+  useEffect(() => { if (!g.powerPicks?.length) setPickNow(false); }, [g.powerPicks?.length]);
   const [focus, setFocus] = useState<{ lat: number; lon: number; zoom?: number } | null>(null);
   const [showEnd, setShowEnd] = useState(initial.status !== 'playing');
   const [explain, setExplain] = useState<Explain[]>([]);
@@ -281,7 +313,9 @@ export default function Game({ engine: E, initial, slot, onExit, onNewPractice, 
   const tut = useTutorial('seeker');
   const youColor = useMemo(() => remote?.color ?? myColor(), [remote?.color]);
   // every power, curse, block or veto pops up as a card in the middle of the screen
-  const pops = useCardPops(g.log, g.seedKey, { seeker: remote?.notes ? 'Your team' : 'You', hider: remote ? remote.opponent : 'The hider' }, (l) => (l.t === 'power' ? powerMessage(l) : undefined));
+  const pops = useCardPops(g.log, g.seedKey, { seeker: remote?.notes ? 'Your team' : 'You', hider: remote ? remote.opponent : 'The hider' }, (l) => (l.t === 'power' ? powerMessage(l) : undefined),
+    // the answer card shows these itself: a veto is the answer, and curses set off by a question sit under it
+    (l, batch) => l.t === 'veto' || ((l.t === 'curse' || l.t === 'blocked') && answered(batch)));
 
   // ---------------------------------------------------------------- first-time explanations
   const queueExplain = (items: Explain[]) => {
@@ -343,6 +377,10 @@ export default function Game({ engine: E, initial, slot, onExit, onNewPractice, 
         } else {
           toastMsg = { text: `No photo for “${PHOTO_INFO[l.kind].name}” near this spot. No time charged; try another.` };
         }
+      } else if ((l.t === 'curse' || l.t === 'blocked') && answered(fresh)) {
+        // shown under the answer it came from
+        const item: After = { card: l.card, blocked: l.t === 'blocked', detail: l.t === 'curse' ? l.detail : undefined };
+        setAnswer((a) => (a ? { ...a, after: [...(a.after ?? []), item] } : a));
       } else if (l.t === 'reward' && l.picked) {
         // a power chosen from a draw of two: used straight away (its card pops up) or kept
         if (l.cards.length && !l.used) toastMsg = { text: `${SEEKER_INFO[l.cards[0]].name} kept: find it in Powers.`, good: true };
@@ -372,6 +410,7 @@ export default function Game({ engine: E, initial, slot, onExit, onNewPractice, 
         setTimeout(() => (found ? playFound() : playArrive(chime)), ms);
         if (g.status === 'playing') {
           const bits = [`${S[l.to].en}: nobody here`];
+          if (l.extra && p.curse) bits.push(`+${fmtTime(l.extra)} from ${CARD_INFO[p.curse].name}`);
           if (l.swept) bits.push(`${l.swept} more ruled out from the window`);
           toastMsg = { text: bits.join(' · '), good: !!l.swept };
           if (!p.endgame) setTab('ask');
@@ -554,7 +593,7 @@ export default function Game({ engine: E, initial, slot, onExit, onNewPractice, 
   if (turnLen.current !== g.log.length) { turnLen.current = g.log.length; if (turnLeft !== SOLO_TURN_SECONDS) setTurnLeft(SOLO_TURN_SECONDS); }
   const soloTimer = !remote && !ended;
   // a power draw waiting: pick one (after any card pop-ups and explanations)
-  const pickOpen = !!g.powerPicks?.length && g.status === 'playing' && !g.endgame && !showEnd && !intro && !pops.open && explain.length === 0 && !finalIntro && !askGiveUp && !askExit;
+  const pickOpen = !!g.powerPicks?.length && (pickNow || !answer) && g.status === 'playing' && !g.endgame && !showEnd && !intro && !pops.open && explain.length === 0 && !finalIntro && !askGiveUp && !askExit;
   const turnPaused = pickOpen || askGiveUp || askExit || intro || showEnd || explain.length > 0 || finalIntro || pops.open || spotted != null || settings.open || photoBusy || tut.open;
   const leftRef = useRef(turnLeft);
   leftRef.current = turnLeft;
@@ -624,14 +663,14 @@ export default function Game({ engine: E, initial, slot, onExit, onNewPractice, 
             </button>
           )}
           {g.endgame && !ended && <span className="fx final"><Icon name="target" size={14} /><span className="lbl">Final<span className="lbl-x"> approach</span></span></span>}
-          {g.curse && <span className="fx bad" title={CARD_INFO[g.curse].text}><Icon name={HIDER_ICON[g.curse]} size={14} /><span className="lbl">{CARD_INFO[g.curse].name}</span></span>}
-          {amnesiaOn && <span className="fx bad" title={CARD_INFO.amnesia.text}><Icon name="amnesia" size={14} /><span className="lbl">Amnesia</span></span>}
-          {g.effects.express && <span className="fx good" title={SEEKER_INFO.express.text}><Icon name="zap" size={14} /><span className="lbl">Express</span></span>}
-          {g.effects.freeAsk && <span className="fx good" title={SEEKER_INFO.freeAsk.text}><Icon name="ticket" size={14} /><span className="lbl">Free ask</span></span>}
-          {g.toll && <span className="fx bad" title={CARD_INFO.toll.text}><Icon name="bridge" size={14} /><span className="lbl">Toll</span></span>}
-          {photoLocked(g) > 0 && <span className="fx bad" title={CARD_INFO.camera.text}><Icon name="camera" size={14} /><span className="lbl">Camera shy</span></span>}
-          {g.effects.shield && <span className="fx good" title={SEEKER_INFO.shield.text}><Icon name="shield" size={14} /><span className="lbl">Shield</span></span>}
-          {g.effects.bullet && <span className="fx good" title={SEEKER_INFO.bullet.text}><Icon name="shinkansen" size={14} /><span className="lbl">Bullet</span></span>}
+          {g.curse && <Fx bad icon={HIDER_ICON[g.curse]} label={CARD_INFO[g.curse].name} explain={`${CARD_INFO[g.curse].name}: ${curseEffect(g.curse)}`} onTap={setToast} />}
+          {amnesiaOn && <Fx bad icon="amnesia" label="Amnesia" explain={`Amnesia: ${curseEffect('amnesia', g.amnesia!.cat)} (${g.amnesia!.until - g.qCount} left)`} onTap={setToast} />}
+          {g.effects.express && <Fx icon="zap" label="Express" explain={`Express Pass: no waiting on your next ride.`} onTap={setToast} />}
+          {g.effects.freeAsk && <Fx icon="ticket" label="Free ask" explain="Free Question: your next question costs no time." onTap={setToast} />}
+          {g.toll && <Fx bad icon="bridge" label="Toll" explain={`Bridge Toll: ${curseEffect('toll')}`} onTap={setToast} />}
+          {photoLocked(g) > 0 && <Fx bad icon="camera" label="Camera shy" explain={`Camera Shy: photos are locked for ${photoLocked(g)} more question${photoLocked(g) > 1 ? 's' : ''}.`} onTap={setToast} />}
+          {g.effects.shield && <Fx icon="shield" label="Shield" explain="Shield: blocks the next curse the hider plays on you." onTap={setToast} />}
+          {g.effects.bullet && <Fx icon="shinkansen" label="Bullet" explain="Bullet Ticket: half the time on board on your next ride." onTap={setToast} />}
           <span className="hiderhand" title={`The hider holds ${g.hand.length} card(s)`}>
             {Array.from({ length: g.hand.length }).map((_, i) => <i key={i} />)}
             <span>{g.hand.length ? 'hider' : ''}</span>
@@ -689,10 +728,26 @@ export default function Game({ engine: E, initial, slot, onExit, onNewPractice, 
             </div>
             <button className="x" onClick={() => setAnswer(null)} aria-label="Close"><Icon name="close" size={18} /></button>
           </div>
-          {answer.rewards > 0 && (
+          {!!answer.after?.length && (
+            <div className="after">
+              <div className="after-k">Then…</div>
+              <ul>
+                {answer.after.map((x, i) => (
+                  <li key={i} className={x.blocked ? 'blocked' : 'curse'}>
+                    <span className="after-ic"><Icon name={x.blocked ? 'shield' : HIDER_ICON[x.card]} size={18} /></span>
+                    <span>{x.blocked
+                      ? <>Your <b>Shield</b> blocked the hider’s <b>{CARD_INFO[x.card].name}</b>. No effect.</>
+                      : <>{remote ? remote.opponent : 'The hider'} played <b>{CARD_INFO[x.card].name}</b>: {curseEffect(x.card, x.detail)}</>}</span>
+                  </li>
+                ))}
+              </ul>
+            </div>
+          )}
+          {answer.rewards > 0 && !!g.powerPicks?.length && (
             <div className="reward">
               <Icon name="cards" size={22} />
-              <span><b>Great question!</b> You earned {answer.rewards > 1 ? `${answer.rewards} powers` : 'a power'}: pick one of two.</span>
+              <span className="grow"><b>Great question!</b> You earned {answer.rewards > 1 ? `${answer.rewards} powers` : 'a power'}.</span>
+              <button className="btn primary sm-btn" onClick={() => setPickNow(true)}>Pick your power</button>
             </div>
           )}
         </section>

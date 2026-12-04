@@ -40,7 +40,9 @@ export function popFor(l: LogEntry, who: { seeker: string; hider: string }, note
 }
 
 /** watches a game log and queues a pop-up card for each power, curse, block or veto that appears */
-export function useCardPops(log: LogEntry[], key: string, who: { seeker: string; hider: string }, noteFor?: (l: LogEntry) => string | undefined) {
+export function useCardPops(log: LogEntry[], key: string, who: { seeker: string; hider: string }, noteFor?: (l: LogEntry) => string | undefined,
+  /** entries shown elsewhere (e.g. in the answer card), given the whole batch they arrived in */
+  skip?: (l: LogEntry, batch: LogEntry[]) => boolean) {
   const [queue, setQueue] = useState<Pop[]>([]);
   const seen = useRef({ key, n: log.length });
   const nextId = useRef(1);
@@ -51,7 +53,7 @@ export function useCardPops(log: LogEntry[], key: string, who: { seeker: string;
     if (log.length === s.n) return;
     const fresh = log.slice(s.n);
     seen.current = { key, n: log.length };
-    const pops = fresh.map((l) => popFor(l, who, noteFor?.(l))).filter((x): x is Omit<Pop, 'id'> => !!x).map((p) => ({ ...p, id: nextId.current++ }));
+    const pops = fresh.filter((l) => !skip?.(l, fresh)).map((l) => popFor(l, who, noteFor?.(l))).filter((x): x is Omit<Pop, 'id'> => !!x).map((p) => ({ ...p, id: nextId.current++ }));
     if (pops.length) { setQueue((q) => [...q, ...pops]); playCard(); }
   }, [log.length, key]);  // eslint-disable-line react-hooks/exhaustive-deps
   const top = queue[0];

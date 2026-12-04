@@ -138,7 +138,7 @@ details.howto[open] summary { border-bottom: 1px solid var(--hairline); }
 .hud .sep { width: 1px; align-self: stretch; background: var(--hairline); }
 .hud .spacer { flex: 1; }
 .chips { display: flex; gap: 6px; flex-wrap: nowrap; justify-content: flex-end; min-width: 0; }
-.fx { display: inline-flex; align-items: center; gap: 5px; font-size: 12px; padding: 4px 8px; border-radius: 6px; white-space: nowrap; border: 1px solid; }
+.fx { font: inherit; font-size: 12px; cursor: pointer; display: inline-flex; align-items: center; gap: 5px; font-size: 12px; padding: 4px 8px; border-radius: 6px; white-space: nowrap; border: 1px solid; }
 .fx.bad { color: var(--on-dark); background: var(--obsidian); border-color: var(--obsidian); }
 .fx.good { color: var(--ink); background: var(--hl); border-color: var(--hl); }
 .fx.final { color: var(--hl); background: var(--obsidian); border-color: var(--obsidian); text-transform: uppercase; letter-spacing: 0.06em; }
@@ -938,3 +938,16 @@ details.howto[open] summary { border-bottom: 1px solid var(--hairline); }
 @media (prefers-reduced-motion: reduce) { .share-menu { animation: none; } }
 /* room under the actions while the menu is open, so the card can scroll to show all of it */
 .eh-acts:has(.share-menu) { margin-bottom: 60px; }
+
+/* the answer card: what else the question set off (curses, a blocked curse) and the power it earned */
+.focus .after { margin-top: 12px; padding-top: 12px; border-top: 1px solid var(--hairline); }
+.focus .after-k { font-size: 11px; letter-spacing: 0.08em; text-transform: uppercase; color: var(--ash); margin-bottom: 8px; }
+.focus .after ul { list-style: none; margin: 0; padding: 0; display: grid; gap: 8px; }
+.focus .after li { display: flex; gap: 10px; align-items: flex-start; font-size: 14px; line-height: 1.45; }
+.focus .after li b { text-decoration: none; }
+.focus .after-ic { flex: none; width: 30px; height: 30px; border-radius: 8px; display: grid; place-items: center; background: var(--obsidian); color: var(--hl); }
+.focus .after li.blocked .after-ic { background: var(--hl); color: var(--ink); border: 1px solid var(--ink); }
+.focus .after li span:last-child { padding-top: 4px; }
+.reward .grow { flex: 1; min-width: 0; }
+.reward .sm-btn { min-height: 36px; padding: 0 12px; flex: none; }
+@media (max-width: 420px) { .reward { flex-wrap: wrap; } .reward .sm-btn { width: 100%; } }
