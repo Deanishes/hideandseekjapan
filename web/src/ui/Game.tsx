@@ -2,7 +2,7 @@ import { useEffect, useMemo, useRef, useState } from 'react';
 import { track } from '../analytics';
 import { CARD_INFO, SEEKER_INFO, cardsOffered, type CardKind, type SeekerKind } from '../engine/cards';
 import { fmtKm, fmtTime, stDist, type Station } from '../engine/data';
-import { MEDALS, MEDAL_LIMITS, MEDAL_NAME, SOLO_TURN_PENALTY, SOLO_TURN_SECONDS, jstDateKey, turnTimeout, medalFor, perfectTime, type Medal,
+import { START_CITIES, dailyStartCity, MEDALS, MEDAL_LIMITS, MEDAL_NAME, SOLO_TURN_PENALTY, SOLO_TURN_SECONDS, jstDateKey, turnTimeout, medalFor, perfectTime, type Medal,
   ask, askContext, askPhoto, availability, bonusMinutes, cardBonus, powerBlock, dailyNumber, finalTime, giveUp, letterQuestions, photoUsed, playPower, playSplit, preview, questionCost,
   lineRidesUsed, ride, rideMinutes, splitPlan, thermoUsed, windowSweep, ENDGAME_AT, PHOTO_COST, PHOTO_INFO, PHOTO_KINDS, POWER_UNLOCK,
   type Engine, type GameState, type LogEntry, type Photo, type PhotoKind,
@@ -13,9 +13,8 @@ import { cityName, cityOf } from '../engine/city';
 import { journeyTo, shortestTree } from '../engine/routing';
 import { clearGame, dailyResults, saveDaily, saveGame, streak } from '../storage';
 import { PERSONAS } from '../engine/persona';
-import TodaysBoard from './Board';
+import { EndBoard } from './Board';
 import { copyImage, shareInfo, shareText } from './share';
-import { RailScene } from './Countdown';
 import { stationPhoto } from '../engine/photo';
 import Icon from './Icon';
 import { useActivity } from './Activity';
@@ -1203,17 +1202,49 @@ function ConfirmDialog({ id, icon, title, text, stay, leave, onCancel, onConfirm
   );
 }
 
+/** minutes until the next daily (midnight in Japan), ticking once a minute */
+function useNextDaily(): number {
+  const left = () => Math.ceil((86400000 - ((Date.now() + 9 * 3600e3) % 86400000)) / 60000);
+  const [m, setM] = useState(left);
+  useEffect(() => { const t = setInterval(() => setM(left()), 30000); return () => clearInterval(t); }, []);
+  return m;
+}
+
+const reducedMotion = () => typeof matchMedia === 'function' && matchMedia('(prefers-reduced-motion: reduce)').matches;
+
+/** the final time counts up once when the card opens (still with reduced motion) */
+function useCountUp(to: number, ms = 900): number {
+  const [v, setV] = useState(() => (reducedMotion() ? to : 0));
+  useEffect(() => {
+    if (reducedMotion()) { setV(to); return; }
+    let raf = 0;
+    const t0 = performance.now();
+    const step = (t: number) => {
+      const k = Math.min(1, (t - t0) / ms);
+      setV(Math.round(to * (1 - Math.pow(1 - k, 3))));
+      if (k < 1) raf = requestAnimationFrame(step);
+    };
+    raf = requestAnimationFrame(step);
+    return () => cancelAnimationFrame(raf);
+  }, [to, ms]);
+  return v;
+}
+
 function EndCard({ g, e, bonus, onClose, onExit, onNewPractice }: { g: GameState; e: Engine; bonus: number; onClose: () => void; onExit: () => void; onNewPractice?: () => void }) {
   const S = e.data.stations;
   const hide = S[g.hide];
   const asks = g.log.filter((l) => l.t === 'ask' || l.t === 'veto').length;
   const rides = g.log.filter((l) => l.t === 'ride').length;
   const found = g.status === 'found';
+  const daily = g.mode === 'daily';
   const dateKey = g.seedKey.replace('daily:', '');
-  const title = g.mode === 'daily' ? `Daily hunt #${dailyNumber(dateKey)}` : `Practice · ${g.difficulty}`;
+  const title = daily ? `Daily hunt #${dailyNumber(dateKey)}` : `Practice · ${g.difficulty}`;
   const perfect = perfectTime(e, g);
-  const medal = found ? medalFor(finalTime(g), perfect) : null;
-  const info = shareInfo(g, S[g.start], finalTime(g), medal);
+  const final = finalTime(g);
+  const medal = found ? medalFor(final, perfect) : null;
+  const info = shareInfo(g, S[g.start], final, medal);
+  const shownTime = useCountUp(found ? final : g.time);
+  const nextIn = useNextDaily();
   const [copied, setCopied] = useState(false);
   const [shared, setShared] = useState<string | null>(null);
   const sharedT = useRef<ReturnType<typeof setTimeout>>();
@@ -1228,62 +1259,56 @@ function EndCard({ g, e, bonus, onClose, onExit, onNewPractice }: { g: GameState
     const t = shareText(info);
     (navigator.clipboard?.writeText(t) ?? Promise.reject()).then(() => setCopied(true)).catch(() => { prompt('Copy your result:', t); });
   };
-  const daily = g.mode === 'daily';
   // only the first attempt goes on the board
   const first = daily ? dailyResults()[dateKey] : undefined;
+  const limit = (m: Medal) => Math.floor(perfect * MEDAL_LIMITS[m as keyof typeof MEDAL_LIMITS]);
+  const better = medal && medal !== 'conductor' ? MEDALS[MEDALS.indexOf(medal) - 1] : null;
+  // the line that brings them back: how close the next medal was, and when (and where) the next hunt starts
+  const today = jstDateKey();
+  const tomorrow = new Date(Date.parse(today + 'T00:00:00Z') + 86400000).toISOString().slice(0, 10);
+  const cityOn = (d: string) => START_CITIES[dailyStartCity(d)].en;
+  const todayOpen = !dailyResults()[today] && dateKey !== today;
+  const how = !found ? 'The hider got away this time.'
+    : medal === 'conductor' ? 'Conductor: as good as it gets.'
+    : `${fmtTime(Math.max(1, final - limit(better!)))} off ${MEDAL_NAME[better!]}.`;
+  const next = todayOpen ? ` Today’s hunt starts in ${cityOn(today)}.` : ` Tomorrow’s hunt starts in ${cityOn(tomorrow)} in ${fmtTime(nextIn)}.`;
+  const pref = e.data.meta.prefs[hide.pref]?.en;
+  const medalNote = (m: Medal) => m === 'bronze' ? `over ${fmtTime(limit('silver'))}` : `up to ${fmtTime(limit(m))}`;
   return (
     <div className="overlay" role="dialog" aria-modal="true" aria-labelledby="end-title">
-      <div className={'modal end-card' + (daily ? ' wide' : '')}>
-        <div className="end-top">
-          <div className="end-scene" aria-hidden="true"><RailScene className="end-svg" /></div>
-          <div className="kind" style={{ fontSize: 11, letterSpacing: '0.16em', textTransform: 'uppercase', color: 'var(--muted)' }}>{title}</div>
-          <h3 id="end-title" className="display" style={{ fontWeight: 400, fontSize: 24, margin: '8px 0 0' }}>{found ? 'Found them!' : 'The hider got away'}</h3>
-          {found && <div className="big">{fmtTime(finalTime(g))}</div>}
-          {medal && <MedalBadge medal={medal} />}
-          <div className="small muted">
-            {found ? `${fmtTime(g.time)} game time${bonus ? ` + ${bonus} min time bonus (${g.qBonus ?? 0} from questions${cardBonus(g) ? `, ${cardBonus(g)} from the hider's cards` : ''})` : ''}` : `${fmtTime(g.time)} played`}
-          </div>
+      <div className="modal end-card">
+        <div className="eh-photo">
+          <StationPhoto s={hide} />
+          <div className="eh-stn"><div className="ja" lang="ja">{hide.ja}</div><div className="en">{hide.en}{pref ? `, ${pref}` : ''}</div></div>
         </div>
-        <div className="body end-grid">
-          <div className="end-main">
-          <div className="sign-lg">
-            <StationPhoto s={hide} />
-            <div className="top"><div className="ja">{hide.ja}</div><div className="en">{hide.en}</div></div>
-            <div className="bar" />
-            <div className="foot">Hiding spot · {e.data.meta.prefs[hide.pref]?.en}</div>
+        <div className="eh-in">
+          <div className="eh-head"><h3 id="end-title">{title} · {found ? 'Found' : 'Got away'}</h3><span>{S[g.start].en} start</span></div>
+          <div className="eh-time">
+            <span className="tm" aria-label={found ? fmtTime(final) : `${fmtTime(g.time)} played`}>{fmtTime(shownTime)}</span>
+            {medal && <span className="eh-medal"><i className={'medal-dot ' + medal} aria-hidden="true" />{MEDAL_NAME[medal]}</span>}
           </div>
-          <div className="stats">
-            <div><b>{asks}</b><span>questions</span></div>
-            <div><b>{rides}</b><span>rides</span></div>
-            <div><b>{fmtKm(stDist(S[g.start], hide))}</b><span>from start</span></div>
+          <div className="eh-sub">
+            {found ? <>{asks} question{asks === 1 ? '' : 's'} · {rides} ride{rides === 1 ? '' : 's'}{bonus ? ` · ${fmtTime(bonus)} bonus` : ''} · perfect run {fmtTime(perfect)}</> : <>{asks} questions · {rides} rides · played</>}
           </div>
-          <div className="row share-row" style={{ marginBottom: 10 }}>
+          <ol className="eh-steps" aria-label="Medals for this hunt">
+            {MEDALS.map((m) => (
+              <li key={m} className={m === medal ? 'on ' + m : m === better ? 'next' : ''} title={`${MEDAL_NAME[m]}: ${medalNote(m)}`}>
+                <i aria-hidden="true" /><span>{MEDAL_NAME[m]}</span><span className="lim">{medalNote(m)}</span>
+              </li>
+            ))}
+          </ol>
+          <p className="eh-nudge"><span className="mk" aria-hidden="true" /><span>{how}{daily || found ? next : ''}</span></p>
+          {daily && <EndBoard date={dateKey} perfect={perfect} isToday={dateKey === today} streakDays={streak(dateKey)} mine={first?.found ? { final: first.final, asks: first.asks, rides: first.rides } : null} />}
+          <div className="eh-acts">
             <span className="tip-wrap">
               <button className="btn primary" onClick={doShare}><Icon name="share" size={18} />Share</button>
               {shared && <span className="tip" role="status">{shared}</span>}
             </span>
-            <button className="btn" onClick={copy}><Icon name={copied ? 'check' : 'copy'} size={18} />{copied ? 'Copied!' : 'Copy text'}</button>
-            {onNewPractice && <button className="btn" onClick={onNewPractice}>New practice hunt</button>}
+            <button className="btn" onClick={copy} aria-label="Copy text" title="Copy text"><Icon name={copied ? 'check' : 'copy'} size={18} /></button>
+            <button className="btn" onClick={onClose} title="Look at the map"><Icon name="map" size={18} />Map</button>
+            <button className="btn" onClick={onExit} aria-label="Home" title="Home"><Icon name="home" size={18} /></button>
           </div>
-          <div className="medal-scale" aria-label="Medal times for this hunt">
-            <div className="micro">Perfect time {fmtTime(perfect)}: the fastest train ride from {S[g.start].en} to {hide.en}</div>
-            <ul>
-              {MEDALS.map((m) => (
-                <li key={m} className={m + (medal === m ? ' on' : '')}>
-                  <i className={'medal-dot ' + m} aria-hidden="true" />
-                  <span>{MEDAL_NAME[m]}</span>
-                  <span className="muted">{m === 'bronze' ? `over ${fmtTime(Math.floor(perfect * MEDAL_LIMITS.silver))}` : `up to ${fmtTime(Math.floor(perfect * MEDAL_LIMITS[m]))}`}</span>
-                </li>
-              ))}
-            </ul>
-          </div>
-          {g.mode === 'daily' && <p className="small">Streak: {streak(dateKey)} day(s). The next daily hunt starts at midnight Japan time. Only your first attempt counts.</p>}
-          </div>
-          {daily && <div className="end-side"><TodaysBoard date={dateKey} perfect={perfect} isToday={dateKey === jstDateKey()} startOpen mine={first?.found ? { final: first.final, asks: first.asks, rides: first.rides } : null} /></div>}
-          <div className="row end-foot">
-            <button className="btn ghost" onClick={onClose}><Icon name="map" size={18} />Look at the map</button>
-            <button className="btn ghost" onClick={onExit}><Icon name="home" size={18} />Home</button>
-          </div>
+          {onNewPractice && <button className="btn block eh-again" onClick={onNewPractice}>New practice hunt</button>}
         </div>
       </div>
     </div>

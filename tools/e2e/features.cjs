@@ -51,10 +51,11 @@ function publishRetained(entries) {
     const ctx = await b.newContext({ viewport: vp, deviceScaleFactor: 2, acceptDownloads: true });
     await ctx.grantPermissions(['clipboard-read', 'clipboard-write'], { origin: 'http://localhost:4173' });
     await ctx.clock.setFixedTime(new Date(DATE + 'T03:00:00Z'));
-    await ctx.addInitScript(() => {
+    // the phone has no name yet (its entry goes on as "Unknown"); the desktop already has one
+    await ctx.addInitScript((nm) => {
       try {
         localStorage.setItem('hsj:tutorial:hidden', '1');
-        if (!localStorage.getItem('hsj:me')) localStorage.setItem('hsj:me', JSON.stringify({ id: 'p_tester1', name: 'Tester', color: '#ff6b4a' }));
+        if (!localStorage.getItem('hsj:me')) localStorage.setItem('hsj:me', JSON.stringify({ id: 'p_tester1', name: nm, color: '#ff6b4a' }));
       } catch {}
       // count the notes of every chime
       window.__notes = [];
@@ -66,7 +67,7 @@ function publishRetained(entries) {
         o.frequency.setValueAtTime = (v, t) => { window.__notes.push(Math.round(v)); return set(v, t); };
         return o;
       };
-    });
+    }, name === 'mob' ? '' : 'Tester');
     // the station photo at the end: Wikidata and Commons answered locally, with a picture made here
     const jpeg = await (async () => {
       const t = await ctx.newPage();
@@ -150,12 +151,27 @@ function publishRetained(entries) {
     await P.locator('.end-photo.in img').waitFor({ timeout: 10000 });
     const cap = await P.locator('.end-photo figcaption').innerText();
     if (!/Test Author · CC BY-SA 4.0/.test(cap)) fail('photo credit missing: ' + cap);
-    if (!(await P.locator('.end-top .end-scene .cd-train').count())) fail('no train scene on the end card');
-    // the board is right on the card, wide on desktop
-    await P.locator('.end-card .lb-list li, .end-card .lb-form').first().waitFor({ timeout: 15000 });
-    const mw = await P.locator('.modal.end-card').evaluate((m) => m.getBoundingClientRect().width);
-    console.log(name, 'end card width', Math.round(mw), 'photo lookups', photoAsked);
-    if (name === 'desk' && mw < 900) fail('end card not wider');
+    // the card: photo beside the result on desktop, above it on a phone; the time, medal steps and the nudge
+    const lay = await P.evaluate(() => { const r = (q) => document.querySelector(q).getBoundingClientRect(); const ph = r('.eh-photo'), inn = r('.eh-in'), m = r('.modal.end-card'); return { w: Math.round(m.width), side: ph.right <= inn.left + 1, above: ph.bottom <= inn.top + 1 }; });
+    console.log(name, 'end card', JSON.stringify(lay), 'photo lookups', photoAsked);
+    if (name === 'desk' && (!lay.side || lay.w < 780)) fail('desktop end card layout');
+    if (name === 'mob' && !lay.above) fail('phone end card layout');
+    const steps = await P.locator('.eh-steps li').allInnerTexts();
+    if (steps.length !== 4 || (await P.locator('.eh-steps li.on').count()) !== 1) fail('medal steps');
+    const nudge = await P.locator('.eh-nudge').innerText();
+    console.log(name, 'nudge:', nudge);
+    if (!/(off (Conductor|Gold|Silver)\.|Conductor: as good as it gets\.)/.test(nudge) || !/hunt starts in [A-Z]/.test(nudge)) fail('nudge line: ' + nudge);
+    // the result went on the board by itself: "Unknown" without a name, else the saved name
+    await P.locator('.eb-sum b').waitFor({ timeout: 15000 });
+    const sum = await P.locator('.eb-sum').innerText();
+    console.log(name, 'board line:', sum);
+    if (!/^\d+(st|nd|rd|th) of \d+ on (today’s|this day’s) board/.test(sum)) fail('board line: ' + sum);
+    await P.locator('.eb-sum').click();
+    const autoRows = await P.locator('.eb .lb-list li').allInnerTexts();
+    const mine = autoRows.find((r) => /\(you\)/.test(r)) || '';
+    console.log(name, 'auto entry:', mine.replace(/\s+/g, ' '));
+    if (name === 'mob' ? !/Unknown \(you\)/.test(mine) : !/Tester \(you\)/.test(mine)) fail('automatic board entry: ' + mine);
+    if ((await P.locator('#lb-name').inputValue()) !== (name === 'mob' ? '' : 'Tester')) fail('name field does not show the saved name');
     await P.waitForTimeout(3500);
     const end = await P.locator('.modal').innerText();
     if (/stamp/i.test(end)) fail('stamp text still on the end card');
@@ -180,24 +196,23 @@ function publishRetained(entries) {
     if (png.length < 20000) fail('ticket image too small');
     await P.locator('.tip').waitFor({ state: 'detached', timeout: 5000 });
 
-    // today's board, already open on the card: opt in, post, see the share beaten
-    await P.locator('.lb-list li').first().waitFor({ timeout: 15000 });
+    // giving a name changes the entry (the bidi override is stripped)
     if (name === 'mob') {
       await P.locator('#lb-name').fill('  Tester‮  ');
-      await P.getByRole('button', { name: /^Post$/ }).click();
-      await P.locator('.lb-posted').waitFor();
+      await P.locator('.lb-name-form').getByRole('button', { name: /^Save$/ }).click();
+      await P.locator('.lb-name-form').getByRole('button', { name: /Saved/ }).waitFor();
+      await P.screenshot({ path: `${OUT}feat-end-named-${name}.png` });
     }
     await P.waitForTimeout(2500);
-    const rows = await P.locator('.lb-list li').allInnerTexts();
-    const pct = await P.locator('.lb-pct').innerText().catch(() => '');
-    console.log(name, 'board:', rows.map((r) => r.replace(/\s+/g, ' ')), pct);
+    const rows = await P.locator('.eb .lb-list li').allInnerTexts();
+    console.log(name, 'board:', rows.map((r) => r.replace(/\s+/g, ' ')));
+    if (rows.some((r) => /Unknown \(you\)/.test(r))) fail('still Unknown after naming');
     if (rows.some((r) => /Speedy|Imposter/.test(r))) fail('junk entry shown');
     if (!rows.some((r) => /Tester \(you\)/.test(r))) fail('own entry missing');
     if (!rows.some((r) => /evil<b>name/.test(r))) fail('long name entry missing (should be cleaned, not dropped)');
     if (rows.some((r) => /‮/.test(r))) fail('bidi override not stripped');
     if (rows.some((r) => /Cat/.test(r))) fail('removed entry shown');
-    if (!/You beat \d+%/.test(pct)) fail('no percentage');
-    await P.locator('.lb').scrollIntoViewIfNeeded();
+    await P.locator('.eb').scrollIntoViewIfNeeded();
     await P.screenshot({ path: `${OUT}feat-board-${name}.png` });
     await P.locator('.modal').screenshot({ path: `${OUT}feat-endcard-${name}.png` });
 
@@ -212,6 +227,8 @@ function publishRetained(entries) {
     const homeRows = await P.locator('.home-board .lb-list li').allInnerTexts();
     console.log(name, 'home board:', homeRows.map((r) => r.replace(/\s+/g, ' ')));
     if (!homeRows.some((r) => /Tester \(you\)/.test(r))) fail('home board misses own entry');
+    const pct = await P.locator('.home-board .lb-pct').innerText().catch(() => '');
+    if (!/You beat \d+%/.test(pct)) fail('no percentage on the home board');
     await P.screenshot({ path: `${OUT}feat-home-board-${name}.png` });
     await P.keyboard.press('Escape');
     if (await P.locator('.home-board').count()) fail('home board did not close');
