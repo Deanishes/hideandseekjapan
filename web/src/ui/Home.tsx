@@ -201,32 +201,20 @@ function PersonaLine({ today }: { today: string }) {
 
 const ARCHIVE_SHOWN = 5;
 
-/** the start city in the headline: rolls through the cities like a departure board, then settles on today's,
- * and rolls again now and then so you can see the hunts start all over Japan. Still with reduced motion. */
+/** the start city in the headline: starts on today's city, then loops through every start city, one every
+ * ROLL_MS, so you can see the hunts start all over Japan. Screen readers get today's city; still with reduced motion. */
+const ROLL_MS = 2200;
 function CityRoll({ city }: { city: string }) {
   const names = START_CITIES.map((c) => c.en);
-  const [shown, setShown] = useState(city);
+  const [i, setI] = useState(() => Math.max(0, names.indexOf(city)));
   const [rolling, setRolling] = useState(false);
   useEffect(() => {
-    if (reducedMotion()) { setShown(city); return; }
-    let timers: ReturnType<typeof setTimeout>[] = [];
-    const roll = () => {
-      setRolling(true);
-      // a run of other cities, slowing down, ending on today's
-      const start = Math.floor(Math.random() * names.length);
-      const steps = 12;
-      let at = 0;
-      for (let i = 0; i < steps; i++) {
-        at += 70 + i * i * 4;
-        const name = i === steps - 1 ? city : names[(start + i) % names.length] === city ? names[(start + i + 1) % names.length] : names[(start + i) % names.length];
-        timers.push(setTimeout(() => setShown(name), at));
-      }
-      timers.push(setTimeout(() => setRolling(false), at + 50));
-    };
-    roll();
-    const again = setInterval(() => { timers.forEach(clearTimeout); timers = []; roll(); }, 9000);
-    return () => { clearInterval(again); timers.forEach(clearTimeout); };
+    setI(Math.max(0, names.indexOf(city)));
+    if (reducedMotion()) return;
+    const t = setInterval(() => { setRolling(true); setI((x) => (x + 1) % names.length); }, ROLL_MS);
+    return () => clearInterval(t);
   }, [city]);
+  const shown = names[i];
   return (
     <span className={'city-roll' + (rolling ? ' rolling' : '')}>
       <span className="cr-label">{city}</span>

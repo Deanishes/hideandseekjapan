@@ -25,24 +25,34 @@ const jst = (off = 0) => new Date(Date.now() + 9 * 3600e3 + off * 86400e3).toISO
     P.on('pageerror', (e) => errs.push(name + ' ' + e.message));
     await P.goto('http://localhost:4173/', { waitUntil: 'networkidle' });
 
-    // the headline rolls, then lands on today's city (the accessible name is always today's)
+    // the headline starts on today's city, then keeps looping through every city, one every ~2 s
+    // (the accessible name is always today's); with reduced motion it stays on today's
     const h1 = P.locator('#hx-c-title');
-    const seen = new Set();
-    for (let i = 0; i < 30; i++) { seen.add(await P.locator('.city-roll .cr-name').innerText()); await P.waitForTimeout(100); }
-    await P.waitForTimeout(1500);
-    const ticketFrom = await P.locator('.ticket.main .stop:not(.to) .en').innerText();
-    const landed = await P.locator('.city-roll .cr-name').innerText();
-    const label = await h1.evaluate((e) => e.textContent.replace(/\s+/g, ' '));
-    console.log(name, 'rolled through', [...seen].join(', '), '| landed', landed, '| ticket from', ticketFrom);
-    if (reduced ? seen.size !== 1 : seen.size < 4) fail(name + ': headline roll ' + [...seen]);
-    if (!label.startsWith('It’s time to seek, your ticket starts in ')) fail('headline text: ' + label);
+    const name0 = () => P.locator('.city-roll .cr-name').innerText();
     const todayCity = await P.locator('.city-roll .cr-label').innerText();
-    if (landed !== todayCity) fail(`${name}: landed on ${landed}, today is ${todayCity}`);
+    const first = await name0();
+    const ticketFrom = await P.locator('.ticket.main .stop:not(.to) .en').innerText();
+    if (first !== todayCity) fail(`${name}: starts on ${first}, today is ${todayCity}`);
+    const label = await h1.evaluate((e) => e.textContent.replace(/\s+/g, ' '));
+    if (!label.startsWith('It’s time to seek, your ticket starts in ')) fail('headline text: ' + label);
     if (jst() === '2026-12-04' && (todayCity !== 'Tokyo' || ticketFrom !== 'Tokyo')) fail('#11 starts in Tokyo');
+    const seq = [first];
+    const t0 = Date.now();
+    const wait = reduced ? 5000 : 26000;
+    while (Date.now() - t0 < wait) { const n = await name0(); if (n !== seq.at(-1)) seq.push(n); await P.waitForTimeout(150); }
+    const per = (Date.now() - t0) / Math.max(1, seq.length - 1);
+    console.log(name, 'rolled', seq.join(' → '), '| ms per city', Math.round(per), '| ticket from', ticketFrom);
+    if (reduced) { if (seq.length !== 1) fail('moves with reduced motion'); }
+    else {
+      if (per < 1800) fail(name + ': rolling too fast');
+      if (new Set(seq).size < 11) fail(name + ': did not loop through every city');
+      if (seq.length < 12 || seq.at(-1) === undefined) fail(name + ': stopped rolling');
+    }
     // the headline does not move while it rolls
     const hb = await h1.boundingBox();
     await P.evaluate(() => new Promise((r) => setTimeout(r, 9200)));
     const hb2 = await h1.boundingBox();
+    if (!reduced && (await name0()) === seq.at(-1) && (await P.waitForTimeout(2500), await name0()) === seq.at(-1)) fail(name + ': stopped rolling');
     if (Math.abs(hb.height - hb2.height) > 1) fail(name + ': headline height changes while rolling');
 
     // streak: as tall and as round as the buttons next to it, brand yellow, no border
