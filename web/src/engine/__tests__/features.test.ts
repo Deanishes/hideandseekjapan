@@ -106,7 +106,7 @@ describe('hider personalities', () => {
       const g = newGame(data, 'practice', 'medium', 'trick:' + i);
       if (g.persona !== 'trickster') continue;
       n++;
-      expect(g.deck.filter((c) => c === 'veto').length).toBe(2);
+      expect(g.deck.filter((c) => c === 'veto').length).toBe(3);
     }
     expect(n).toBe(1);
   });

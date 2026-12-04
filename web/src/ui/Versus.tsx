@@ -3,7 +3,7 @@ import { track } from '../analytics';
 import { ASK_BONUS, CARD_INFO, HAND_LIMIT, SEEKER_INFO, type CardKind } from '../engine/cards';
 import { fmtTime, stDist, fmtKm } from '../engine/data';
 import { fetchPhoto } from '../engine/photo';
-import { PHOTO_INFO, turnTimeout, askContext, askPhoto, cardBonus, cardBlock, hiderDiscard, hiderKeep, hiderPlay, letterQuestions, reachableWithin, type Engine, type GameState } from '../engine/game';
+import { PHOTO_INFO, turnTimeout, askContext, askPhoto, cardBonus, cardBlock, photoLocked, hiderDiscard, hiderKeep, hiderPlay, letterQuestions, reachableWithin, type Engine, type GameState } from '../engine/game';
 import { buildQuestions } from '../engine/questions';
 import type { Category } from '../engine/questions';
 import { journeyTo, shortestTree } from '../engine/routing';
@@ -69,6 +69,10 @@ function describe(e: Engine, g: GameState, a: SeekerAction): string {
     return `Ride to ${S[a.to].en}${isFinite(t) ? ` (${fmtTime(t)})` : ''}`;
   }
   if (a.type === 'power') return `Use ${SEEKER_INFO[g.seekerHand[a.index]]?.name ?? 'a power'}`;
+  if (a.type === 'pickPower') {
+    const k = g.powerPicks?.[0]?.cards[a.which];
+    return k ? `${a.use ? 'Use' : 'Keep'} ${SEEKER_INFO[k].name}` : 'Take neither power';
+  }
   if (a.type === 'split') return 'Use the free Split';
   if (a.type === 'photo') return `Ask for a photo: ${PHOTO_INFO[a.kind].name}`;
   return 'Give up this round';
@@ -1048,6 +1052,8 @@ function HiderView({ e, match, priv, opponent, notice, status, onExit, onPlay, o
         <div className="chips">
           {g.curse && <span className="fx bad" title={CARD_INFO[g.curse].text}><Icon name={HIDER_ICON[g.curse]} size={14} /><span className="lbl">{CARD_INFO[g.curse].name}</span></span>}
           {amnesiaOn && <span className="fx bad"><Icon name="amnesia" size={14} /><span className="lbl">Amnesia</span></span>}
+          {g.toll && <span className="fx bad"><Icon name="bridge" size={14} /><span className="lbl">Toll</span></span>}
+          {photoLocked(g) > 0 && <span className="fx bad"><Icon name="camera" size={14} /><span className="lbl">Camera shy</span></span>}
           {g.vetoArmed && <span className="fx bad"><Icon name="veto" size={14} /><span className="lbl">Veto armed</span></span>}
           {g.effects.shield && <span className="fx good" title="The seeker's Shield blocks your next curse"><Icon name="shield" size={14} /><span className="lbl">Their shield</span></span>}
         </div>

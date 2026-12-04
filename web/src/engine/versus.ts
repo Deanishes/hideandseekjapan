@@ -5,7 +5,7 @@
 // publishes a masked copy of the game for the seeker.
 import { CARD_INFO, HAND_LIMIT, cardValue, type CardKind } from './cards';
 import {
-  ask, availability, askContext, giveUp, letterQuestions, newVersusGame, playPower, playSplit, ride,
+  ask, availability, askContext, giveUp, letterQuestions, newVersusGame, pickPower, playPower, playSplit, ride,
   tokyoStation, type Engine, type GameState, type PhotoKind,
   testTurnSeconds,
 } from './game';
@@ -63,6 +63,8 @@ type SeekerMove =
   | { type: 'ask'; key: string }
   | { type: 'ride'; to: number }
   | { type: 'power'; index: number }
+  /** keep (or use straight away) one of the powers drawn for a reward; which -1: neither */
+  | { type: 'pickPower'; which: number; use: boolean }
   | { type: 'split' }
   | { type: 'photo'; kind: PhotoKind }
   | { type: 'giveup' };
@@ -84,7 +86,7 @@ export type Act =
   /** group play: a seeker's map notes for the team (the hider's device ignores them) */
   | { id: string; from: string; type: 'notes'; key: string; notes: { id: string; lat: number; lon: number; text: string; at: number; by?: string; deleted?: boolean }[] };
 
-export const SEEKER_MOVES = ['ask', 'ride', 'power', 'split', 'photo', 'giveup'];
+export const SEEKER_MOVES = ['ask', 'ride', 'power', 'pickPower', 'split', 'photo', 'giveup'];
 export const CONFIRM_SECONDS = 10;
 export const MAX_GROUP = 8;
 
@@ -274,6 +276,9 @@ export function applyAct(e: Engine, g: GameState, a: Act): GameState | null {
     n = ride(e, g, j);
   } else if (a.type === 'power') {
     const r = playPower(e, g, a.index);
+    n = r.message ? r.state : null;
+  } else if (a.type === 'pickPower') {
+    const r = pickPower(e, g, a.which, a.use);
     n = r.message ? r.state : null;
   } else if (a.type === 'split') {
     const r = playSplit(e, g);

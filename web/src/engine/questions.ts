@@ -1,9 +1,10 @@
 import { fmtKm, fmtTime, stDist, type GameData, type Station } from './data';
 import type { Tree } from './routing';
+import { ATTRACTIONS, lakeKm, nearestAttraction, nearestLake } from './places';
 import { CITY_KINDS, LINE_RIDE_USES, cityName, cityOf, lineInCity, lineRideCost, nearestOf } from './city';
 
-/** station-name questions are cheap to answer but powerful, so they cost an hour */
-export const NAME_COST = 60;
+/** station-name questions: 20 min each */
+export const NAME_COST = 20;
 
 export type Category = 'radar' | 'thermo' | 'matching' | 'measuring' | 'transit' | 'photo' | 'city' | 'name' | 'endgame';
 
@@ -11,11 +12,11 @@ export const CATEGORIES: { id: Category; label: string; hint: string }[] = [
   { id: 'radar', label: 'Radar', hint: 'Is the hider within a distance of you? Each distance can be used once.' },
   { id: 'thermo', label: 'Thermometer', hint: 'After a ride: did you get warmer or colder? 3 uses per game.' },
   { id: 'matching', label: 'Same as mine?', hint: 'Same prefecture, nearest airport, nearest Shinkansen stop…' },
-  { id: 'measuring', label: 'Closer than me?', hint: 'Closer to the sea, higher up, busier… splits Japan in two.' },
+  { id: 'measuring', label: 'Closer than me?', hint: 'Closer to the sea or a large lake, higher up, busier… splits Japan in two.' },
   { id: 'photo', label: 'Take a picture', hint: 'The hider sends you a photo. No names shown. Each kind once.' },
   { id: 'transit', label: 'Transit', hint: 'Which kinds of trains stop there, and how far by train?' },
   { id: 'city', label: 'City', hint: 'Only inside a big city (Tokyo’s 23 wards or a designated city): nearest hospital, library and more, or ride a line through the city.' },
-  { id: 'name', label: 'Station name', hint: 'Kanji in the name. Unlocks when 200 or fewer stations are left. Each question costs 1 hour.' },
+  { id: 'name', label: 'Station name', hint: 'Kanji in the name. Unlocks when 200 or fewer stations are left. Each question costs 20 min.' },
 ];
 
 export interface Question {
@@ -41,7 +42,7 @@ export interface AskContext {
   candidatesLeft: number;
 }
 
-export const RADII = [2, 5, 10, 25, 50, 100, 200, 500];
+export const RADII = [2, 5, 10, 25, 50, 100, 200, 350];
 export const REACH = [30, 60, 120, 240];
 export const NAME_UNLOCK = 200;
 export const THERMO_USES = 3;
@@ -99,7 +100,7 @@ export function buildQuestions(ctx: AskContext): Question[] {
   m('city', 'Nearest big city', `Is your nearest big city the same as mine (${meta.cities[here.city[0]]?.en})?`, (s) => s.city[0] === here.city[0]);
   m('cap', 'Nearest prefectural capital', `Is your nearest prefectural capital the same as mine (${meta.capitals[here.cap[0]]?.en})?`, (s) => s.cap[0] === here.cap[0]);
   m('shin', 'Nearest Shinkansen stop', `Is your nearest Shinkansen station the same as mine (${data.stations[here.shin[0]]?.en})?`, (s) => s.shin[0] === here.shin[0]);
-  m('hz', 'Mains frequency', `Is your electricity grid on the same frequency as mine (${here.hz} Hz)?`, (s) => s.hz === here.hz);
+  m('tour', 'Nearest major tourist attraction', `Is your nearest major tourist attraction the same as mine (${ATTRACTIONS[nearestAttraction(here)].en})?`, (s) => nearestAttraction(s) === nearestAttraction(here));
   for (const l of here.lines) {
     const L = lines[l];
     if (!L) continue;
@@ -122,7 +123,7 @@ export function buildQuestions(ctx: AskContext): Question[] {
   meas('coast', 'Closer to the sea', `Are you closer to the sea than me (${fmtKm(here.coast)})?`, (s) => s.coast, false, 'Closer to the sea', 'Farther from the sea (or equal)');
   meas('air', 'Closer to a major airport', `Are you closer to a major airport than me (${fmtKm(here.air[1])})?`, (s) => s.air[1], false, 'Closer to a major airport', 'Farther (or equal)');
   meas('shin', 'Closer to the Shinkansen', `Are you closer to a Shinkansen station than me (${fmtKm(here.shin[1])})?`, (s) => s.shin[1], false, 'Closer to the Shinkansen', 'Farther (or equal)');
-  meas('city', 'Closer to a big city', `Are you closer to a big city than me (${fmtKm(here.city[1])})?`, (s) => s.city[1], false, 'Closer to a big city', 'Farther (or equal)');
+  meas('lake', 'Closer to a large lake', `Are you closer to a large lake than me (${lakeKm(here) ? `${fmtKm(lakeKm(here))}, ${nearestLake(here)}` : `on ${nearestLake(here)}`})?`, lakeKm, false, 'Closer to a large lake', 'Farther (or equal)');
   meas('cap', 'Closer to a capital', `Are you closer to a prefectural capital than me (${fmtKm(here.cap[1])})?`, (s) => s.cap[1], false, 'Closer to a capital', 'Farther (or equal)');
   meas('elev', 'Higher up', `Is your station higher up than mine (${here.elev} m)?`, (s) => s.elev, true, 'Higher up', 'Lower (or equal)');
   meas('pax', 'Busier', `Does your station see more passengers per day than mine (${(here.pax ?? 0).toLocaleString('en')})?`, (s) => s.pax ?? 0, true, 'Busier', 'Quieter (or equal)');

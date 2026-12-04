@@ -150,6 +150,9 @@ details.howto[open] summary { border-bottom: 1px solid var(--hairline); }
   .fx.bad .lbl, .fx.good .lbl, .lbl-x { display: none; }
   .fx { padding: 5px 6px; }
   .hud { gap: 8px; }
+  /* several effects at once: small icon chips that wrap into a second row instead of covering the clock */
+  .chips:has(> :nth-child(3)) { display: grid; grid-auto-flow: column; grid-template-rows: repeat(2, auto); gap: 3px; flex: none; justify-items: end; align-items: center; }
+  .chips:has(> :nth-child(3)) .fx { padding: 3px 4px; }
 }
 @media (max-width: 380px) { .fx.final .lbl { display: none; } }
 
@@ -869,3 +872,60 @@ details.howto[open] summary { border-bottom: 1px solid var(--hairline); }
 .modal.giveup h3 { display: flex; align-items: center; gap: 10px; font-size: 26px; margin: 0 0 10px; }
 .modal.giveup .body p { color: var(--ink); font-size: 16px; line-height: 1.5; margin: 0 0 20px; }
 .modal.giveup .row .btn { flex: 1; justify-content: center; }
+
+/* ---------------------------------------------------------------- question categories: one quiet tint each
+   (a coloured icon on the chip, a thin bar on each tile's left edge, the focus card's icon) */
+.tint-radar { --tint: #5b8fd1; }
+.tint-thermo { --tint: #d9784a; }
+.tint-match { --tint: #6f9e57; }
+.tint-measure { --tint: #9c76c9; }
+.tint-photo { --tint: #c9a032; }
+.tint-transit { --tint: #3f9e92; }
+.tint-name { --tint: #c9668a; }
+.tint-city { --tint: #8a847d; }
+.tint-final { --tint: var(--ink); }
+.cat[class*='tint-'] svg { color: var(--tint); }
+.cat.on[class*='tint-'] { box-shadow: inset 0 -2px 0 var(--tint); }
+.tile[class*='tint-'] { box-shadow: inset 3px 0 0 var(--tint); }
+.tile[class*='tint-'][aria-pressed='true'] { box-shadow: inset 3px 0 0 var(--tint), inset 0 3px 0 var(--hl); }
+.focus .kicker[class*='tint-'] svg { color: var(--tint); }
+[data-theme='dark'] .tint-radar { --tint: #82aee6; }
+[data-theme='dark'] .tint-thermo { --tint: #eb9a72; }
+[data-theme='dark'] .tint-match { --tint: #93c17b; }
+[data-theme='dark'] .tint-measure { --tint: #bb9be3; }
+[data-theme='dark'] .tint-photo { --tint: #ddbb5c; }
+[data-theme='dark'] .tint-transit { --tint: #67bfb3; }
+[data-theme='dark'] .tint-name { --tint: #e28fae; }
+[data-theme='dark'] .tint-city { --tint: #aaa49d; }
+
+/* ---------------------------------------------------------------- power reward: pick one of two */
+.modal.pick { width: min(560px, 100%); }
+.modal.pick .body { padding: 22px 22px 14px; }
+.pick-head .kicker { display: flex; align-items: center; gap: 6px; font-size: 12px; letter-spacing: 0.08em; text-transform: uppercase; color: var(--ash); }
+.modal.pick h3 { font-size: 28px; margin: 6px 0 4px; }
+.modal.pick .pick-head p { margin: 0 0 16px; font-size: 14px; }
+.pick-cards { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
+.pick-card { display: flex; flex-direction: column; gap: 6px; padding: 14px; border-radius: var(--r-wash); background: var(--bone); border: 1px solid var(--bone); min-width: 0; }
+.pick-card.rare { background: var(--paper); border-color: var(--ink); }
+.pc-top { display: flex; justify-content: space-between; align-items: center; }
+.pc-icon { width: 40px; height: 40px; border-radius: 10px; display: grid; place-items: center; background: var(--paper); border: 1px solid var(--hairline); }
+.pick-card.rare .pc-icon { background: var(--hl); border-color: var(--ink); }
+.pc-rare { font-size: 11px; letter-spacing: 0.08em; text-transform: uppercase; padding: 2px 7px; border-radius: 4px; background: var(--obsidian); color: var(--hl); }
+.pick-card .pc-name { font-size: 17px; line-height: 1.25; text-decoration: none; }
+.pc-text { font-size: 13px; color: var(--ash); line-height: 1.45; flex: 1; }
+.pc-acts { display: flex; gap: 6px; margin-top: 6px; }
+.pc-acts .btn { flex: 1; min-height: 40px; padding: 0 10px; justify-content: center; }
+.modal.pick p.pc-why, .pc-why { font-size: 12px; color: var(--ash); margin: 2px 0 0; }
+.pc-skip { display: block; margin: 10px auto 0; min-height: 36px; font-size: 13px; color: var(--ash); }
+@media (max-width: 520px) {
+  .pick-wrap { place-items: end stretch; padding: 0; }
+  .modal.pick { border-radius: var(--r-card) var(--r-card) 0 0; max-height: 94vh; }
+  .modal.pick .body { padding: 18px 14px calc(10px + env(safe-area-inset-bottom)); }
+  .modal.pick h3 { font-size: 24px; }
+  .pick-cards { grid-template-columns: 1fr; gap: 8px; }
+  .pick-card { display: grid; grid-template-columns: 40px 1fr; column-gap: 12px; row-gap: 2px; }
+  .pick-card .pc-top { grid-row: span 2; align-items: flex-start; flex-direction: column; gap: 6px; }
+  .pick-card .pc-acts, .pick-card .pc-why { grid-column: 1 / -1; }
+}
+.pc-skip { background: none; border: 0; text-decoration: underline; text-underline-offset: 3px; }
+.pc-skip:hover:not(:disabled) { color: var(--ink); }

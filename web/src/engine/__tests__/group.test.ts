@@ -11,8 +11,8 @@ const base = (mode: 'duel' | 'group'): Match => ({
 
 describe('multiplayer', () => {
   it('Veto is rare; running out of turn time adds an hour to the hider', () => {
-    expect(DECK.filter((c) => c === 'veto').length).toBe(1);
-    expect(DECK.length).toBe(12);
+    expect(DECK.filter((c) => c === 'veto').length).toBe(2);
+    expect(DECK.length).toBe(20);
     const g = { status: 'playing', time: 40, log: [] } as unknown as GameState;
     const n = turnTimeout(g, 60);
     expect(n.time).toBe(100);

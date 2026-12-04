@@ -96,7 +96,7 @@ async function viewPhoto(s: Station, rng: Rng): Promise<Photo | null> {
 }
 
 /** Wikidata types for each "closest …" photo, and how far to look (km) */
-export const NEAREST: Record<Exclude<PhotoKind, 'area' | 'station'>, { types: string[]; km: number }> = {
+export const NEAREST: Record<Exclude<PhotoKind, 'area' | 'station' | 'water' | 'food'>, { types: string[]; km: number }> = {
   // statue, bust, sculpture, bronze sculpture, monument, memorial, war memorial
   statue: { types: ['Q179700', 'Q241045', 'Q860861', 'Q928357', 'Q4989906', 'Q5003624', 'Q575759'], km: 15 },
   // mountain, volcano, stratovolcano, hill, summit
@@ -133,6 +133,61 @@ async function nearestPhoto(kind: keyof typeof NEAREST, s: Station): Promise<Pho
     const page = Object.values((ij.query?.pages ?? {}) as Record<string, CommonsPage>)[0];
     const ph = page && toPhoto(page);
     if (ph) return { ...ph, km: Math.round(Number(row.dist.value) * 10) / 10 };
+  }
+  return null;
+}
+
+/** the largest lake, reservoir, bay or lagoon with a picture within 40 km (by surface area, then distance) */
+async function waterPhoto(s: Station): Promise<Photo | null> {
+  // lake, reservoir, bay, lagoon, artificial lake, inlet
+  const types = ['Q23397', 'Q131681', 'Q39594', 'Q187223', 'Q3215290', 'Q31615'];
+  const sparql = `SELECT ?item ?img ?dist ?area WHERE {
+    SERVICE wikibase:around { ?item wdt:P625 ?loc . bd:serviceParam wikibase:center "Point(${s.lon} ${s.lat})"^^geo:wktLiteral . bd:serviceParam wikibase:radius "40" . bd:serviceParam wikibase:distance ?dist . }
+    ?item wdt:P31 ?t . VALUES ?t { ${types.map((t) => 'wd:' + t).join(' ')} }
+    ?item wdt:P18 ?img .
+    OPTIONAL { ?item wdt:P2046 ?area . }
+  } ORDER BY DESC(COALESCE(?area, 0)) ?dist LIMIT 8`;
+  const r = await get(`${WIKIDATA}?format=json&query=${encodeURIComponent(sparql)}`, { headers: { Accept: 'application/sparql-results+json' } }, 25000);
+  if (!r.ok) throw new Error('Wikidata ' + r.status);
+  const rows = ((await r.json()).results?.bindings ?? []) as { img: { value: string }; dist: { value: string } }[];
+  for (const row of rows) {
+    const file = decodeURIComponent(row.img.value.split('/Special:FilePath/')[1] ?? '');
+    if (!file || !/\.jpe?g$/i.test(file) || SKIP.test(file)) continue;
+    const ph = await commonsFile(file);
+    if (ph) return { ...ph, km: Math.round(Number(row.dist.value) * 10) / 10 };
+  }
+  return null;
+}
+
+/** a dish each prefecture is known for, in prefecture order (Hokkaido … Okinawa) */
+export const LOCAL_FOOD: string[] = [
+  'ジンギスカン', 'せんべい汁', 'わんこそば', '牛タン', 'きりたんぽ', '芋煮', '喜多方ラーメン', '納豆', '宇都宮餃子', '焼きまんじゅう',
+  '草加せんべい', 'なめろう', 'もんじゃ焼き', 'シウマイ', 'へぎそば', 'ます寿司', '治部煮', 'ソースカツ丼', 'ほうとう', 'おやき',
+  '朴葉味噌', '静岡おでん', '味噌カツ', '伊勢うどん', '鮒寿司', '湯豆腐', 'たこ焼き', '明石焼', '柿の葉寿司', '和歌山ラーメン',
+  '松葉ガニ', '出雲そば', 'きびだんご', 'お好み焼き', 'ふぐ', '徳島ラーメン', '讃岐うどん', '鯛めし', 'かつおのたたき', '博多ラーメン',
+  '呼子イカ', 'ちゃんぽん', '馬刺し', 'とり天', 'チキン南蛮', 'しろくま', 'ゴーヤーチャンプルー',
+];
+
+/** a photo of the hider's prefecture's dish, from Commons (no distance: it shows the area) */
+async function foodPhoto(s: Station, rng: Rng): Promise<Photo | null> {
+  const dish = LOCAL_FOOD[s.pref];
+  if (!dish) return null;
+  for (const search of [`intitle:"${dish}"`, dish]) {
+    const q = new URLSearchParams({
+      action: 'query', format: 'json', origin: '*', generator: 'search', gsrsearch: search, gsrnamespace: '6', gsrlimit: '20',
+      prop: 'imageinfo', iiprop: 'url|mime|size|extmetadata', iiurlwidth: '960', iiextmetadatafilter: 'Artist|LicenseShortName',
+    });
+    const r = await get(`${COMMONS}?${q}`);
+    if (!r.ok) continue;
+    const pages = Object.values(((await r.json()).query?.pages ?? {}) as Record<string, CommonsPage>).filter((p) => {
+      const ii = p.imageinfo?.[0];
+      // the shop's sign or a map would name the place
+      return ii && ii.mime === 'image/jpeg' && ii.width >= 500 && ii.height >= 350 && !SKIP.test(p.title) && !/店|駅|station|shop|menu|メニュー/i.test(p.title);
+    });
+    if (!pages.length) continue;
+    pages.sort((a, b) => a.title.localeCompare(b.title));
+    const ph = toPhoto(rng.pick(pages.slice(0, 8)));
+    if (ph) return ph;
   }
   return null;
 }
@@ -215,6 +270,8 @@ export async function fetchPhoto(kind: PhotoKind, s: Station, seedKey: string): 
   try {
     if (kind === 'area') return await areaPhoto(s, rng);
     if (kind === 'station') return await viewPhoto(s, rng);
+    if (kind === 'water') return await waterPhoto(s);
+    if (kind === 'food') return await foodPhoto(s, rng);
     return await nearestPhoto(kind, s);
   } catch {
     return null;

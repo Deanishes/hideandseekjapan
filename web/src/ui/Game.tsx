@@ -3,7 +3,7 @@ import { track } from '../analytics';
 import { CARD_INFO, SEEKER_INFO, cardsOffered, type CardKind, type SeekerKind } from '../engine/cards';
 import { fmtKm, fmtTime, stDist, type Station } from '../engine/data';
 import { START_CITIES, dailyStartCity, MEDALS, MEDAL_LIMITS, MEDAL_NAME, SOLO_TURN_PENALTY, SOLO_TURN_SECONDS, jstDateKey, turnTimeout, medalFor, perfectTime, type Medal,
-  ask, askContext, askPhoto, availability, bonusMinutes, cardBonus, powerBlock, dailyNumber, finalTime, giveUp, letterQuestions, photoUsed, playPower, playSplit, preview, questionCost,
+  ask, askContext, askPhoto, availability, bonusMinutes, cardBonus, photoCost, photoLocked, pickPower, powerBlock, dailyNumber, finalTime, giveUp, letterQuestions, photoUsed, playPower, playSplit, preview, questionCost,
   lineRidesUsed, ride, rideMinutes, splitPlan, thermoUsed, windowSweep, ENDGAME_AT, PHOTO_COST, PHOTO_INFO, PHOTO_KINDS, POWER_UNLOCK,
   type Engine, type GameState, type LogEntry, type Photo, type PhotoKind,
 } from '../engine/game';
@@ -19,6 +19,7 @@ import { stationPhoto } from '../engine/photo';
 import Icon from './Icon';
 import { useActivity } from './Activity';
 import { useCardPops } from './CardPop';
+import PowerPick from './PowerPick';
 import { SoundToggle, playAnswer, playArrive, playFinal, playFound, playGiveUp, playReward, playTick, playTimeout, playTrain } from './sound';
 import { useTutorial } from './Tutorial';
 import { myColor } from './Colors';
@@ -33,6 +34,7 @@ export type SeekerAction =
   | { type: 'ask'; key: string }
   | { type: 'ride'; to: number }
   | { type: 'power'; index: number }
+  | { type: 'pickPower'; which: number; use: boolean }
   | { type: 'split' }
   | { type: 'photo'; kind: PhotoKind }
   | { type: 'giveup' };
@@ -83,13 +85,16 @@ function powerMessage(l: Extract<LogEntry, { t: 'power' }>): string {
     case 'refund': return 'Time refunded.';
     case 'scout': return `Your scout rules out ${(l.removed ?? 0).toLocaleString('en')} stations.`;
     case 'compass': return `The compass points ${l.detail}. ${(l.removed ?? 0).toLocaleString('en')} stations ruled out.`;
+    case 'golden': return `${l.detail ?? ''} on your game time.`;
+    case 'bullet': return 'Bullet Ticket ready: half the time on board on your next ride.';
+    case 'lookout': case 'announce': case 'insider': return `The hider is ${l.detail}. ${(l.removed ?? 0).toLocaleString('en')} stations ruled out.`;
   }
 }
 
 type Tab = 'ask' | 'ride' | 'powers' | 'final';
 type FinalSub = 'window' | 'letters' | 'split';
 type Explain = { kind: 'hider'; card: CardKind; blocked?: boolean } | { kind: 'power'; card: SeekerKind };
-interface Answer { title: string; a: string; cls: 'yes' | 'no' | 'veto' | 'photo'; sub: string; rewards: SeekerKind[]; lost: number; photo?: Photo }
+interface Answer { title: string; a: string; cls: 'yes' | 'no' | 'veto' | 'photo'; sub: string; rewards: number; lost: number; photo?: Photo }
 
 /** the chime for arriving at a station: its region's melody, played the way of the line you came in on */
 export function chimeFor(e: Engine, to: number, legs?: { line: number }[]): { region: number; line: number } {
@@ -98,9 +103,11 @@ export function chimeFor(e: Engine, to: number, legs?: { line: number }[]): { re
   return { region: e.data.meta.prefs[s.pref]?.region ?? 2, line: last?.line ?? s.lines[0] ?? 0 };
 }
 
+/** each question category has its own quiet tint (see .cat-* in styles.css) */
+export const CAT_TINT: Record<Category, string> = { radar: 'radar', thermo: 'thermo', matching: 'match', measuring: 'measure', transit: 'transit', photo: 'photo', city: 'city', name: 'name', endgame: 'final' };
 const CAT_ICON: Record<Category, string> = { radar: 'radar', thermo: 'thermo', matching: 'match', measuring: 'measure', transit: 'train', photo: 'camera', city: 'city', name: 'kanji', endgame: 'target' };
-const PHOTO_ICON: Record<PhotoKind, string> = { area: 'image', station: 'eye', statue: 'statue', mountain: 'mountain', shrine: 'torii', castle: 'castle', bridge: 'bridge' };
-export const HIDER_ICON: Record<CardKind, string> = { bonus15: 'bonus', bonus30: 'bonus', bonus60: 'bonus', bonus5: 'bonus', bonus10: 'bonus', bonus20: 'bonus', cancelled: 'cancelled', signal: 'signal', amnesia: 'amnesia', veto: 'veto' };
+const PHOTO_ICON: Record<PhotoKind, string> = { area: 'image', station: 'eye', statue: 'statue', mountain: 'mountain', shrine: 'torii', castle: 'castle', bridge: 'bridge', water: 'wave', food: 'lantern' };
+export const HIDER_ICON: Record<CardKind, string> = { bonus15: 'bonus', bonus30: 'bonus', bonus60: 'bonus', bonus5: 'bonus', bonus10: 'bonus', bonus20: 'bonus', cancelled: 'cancelled', signal: 'signal', amnesia: 'amnesia', veto: 'veto', slow: 'train', missed: 'shuffle', toll: 'bridge', camera: 'camera', lost: 'ticket' };
 
 // "seen" flags for first-time explanations; storage may be unavailable
 function seen(k: string): boolean {
@@ -320,30 +327,26 @@ export default function Game({ engine: E, initial, slot, onExit, onNewPractice, 
         setAnswer({
           title: l.text, a: l.answer, cls: l.raw === 'y' ? 'yes' : 'no',
           sub: l.removed ? `${l.removed.toLocaleString('en')} stations ruled out · ${l.left.toLocaleString('en')} still possible` : 'No station ruled out',
-          rewards: [], lost: 0,
+          rewards: 0, lost: 0,
         });
       } else if (l.t === 'veto') {
         playAnswer('veto');
-        setAnswer({ title: l.text, a: 'Vetoed', cls: 'veto', sub: `The hider refuses to answer. You pay ${l.cost} min and can ask this again after 3 questions.`, rewards: [], lost: 0 });
+        setAnswer({ title: l.text, a: 'Vetoed', cls: 'veto', sub: `The hider refuses to answer. You pay ${l.cost} min and can ask this again after 3 questions.`, rewards: 0, lost: 0 });
       } else if (l.t === 'photo') {
         if (l.photo) {
           playAnswer('photo');
           setAnswer({
             title: PHOTO_INFO[l.kind].ask, a: PHOTO_INFO[l.kind].name, cls: 'photo', photo: l.photo,
             sub: l.photo.km != null ? `This is ${l.photo.km < 1 ? `${Math.round(l.photo.km * 1000)} m` : `${l.photo.km} km`} from the hiding spot.` : 'No station ruled out: look for clues.',
-            rewards: [], lost: 0,
+            rewards: 0, lost: 0,
           });
         } else {
           toastMsg = { text: `No photo for “${PHOTO_INFO[l.kind].name}” near this spot. No time charged; try another.` };
         }
-      } else if (l.t === 'reward' && l.unlock && !g.endgame) {
-        playReward();
-        toastMsg = { text: `Powers unlocked below ${POWER_UNLOCK} stations: you get ${l.cards.map((c) => SEEKER_INFO[c].name).join(', ')}!`, good: true };
-        for (const c of l.cards) explainItems.push({ kind: 'power', card: c });
-      } else if (l.t === 'reward') {
-        if (l.cards.length) setTimeout(playReward, 350);
-        setAnswer((a) => (a ? { ...a, rewards: l.cards, lost: l.lost } : a));
-        for (const c of l.cards) explainItems.push({ kind: 'power', card: c });
+      } else if (l.t === 'reward' && l.picked) {
+        // a power chosen from a draw of two: used straight away (its card pops up) or kept
+        if (l.cards.length && !l.used) toastMsg = { text: `${SEEKER_INFO[l.cards[0]].name} kept: find it in Powers.`, good: true };
+        setAnswer((a) => (a ? { ...a, rewards: 0 } : a));
       } else if (l.t === 'timeout') {
         playTimeout();
         if (!remote) track('turn-timeout', { mode: g.mode });
@@ -390,6 +393,14 @@ export default function Game({ engine: E, initial, slot, onExit, onNewPractice, 
         else if (!rode) playFound();
         finish(g);
       }
+    }
+    // new power draws to pick from (a good question, or the unlock)
+    const newPicks = (g.powerPicks?.length ?? 0) - (p.powerPicks?.length ?? 0);
+    if (newPicks > 0 && g.status === 'playing') {
+      setTimeout(playReward, 350);
+      const unlock = g.powerPicks!.at(-1)!.unlock;
+      if (unlock) toastMsg = { text: `Powers unlocked below ${POWER_UNLOCK} stations: pick your first one!`, good: true };
+      else setAnswer((a) => (a ? { ...a, rewards: newPicks } : a));
     }
     if (toastMsg) setToast(toastMsg);
     if (explainItems.length) queueExplain(explainItems);
@@ -446,6 +457,7 @@ export default function Game({ engine: E, initial, slot, onExit, onNewPractice, 
   };
 
   const doPower = (i: number) => act({ type: 'power', index: i }, () => playPower(E, g, i).state);
+  const doPick = (which: number, use: boolean) => act({ type: 'pickPower', which, use }, () => pickPower(E, g, which, use).state);
 
   // frame the stations still possible
   const fitCandidates = () => {
@@ -541,7 +553,9 @@ export default function Game({ engine: E, initial, slot, onExit, onNewPractice, 
   const turnLen = useRef(g.log.length);
   if (turnLen.current !== g.log.length) { turnLen.current = g.log.length; if (turnLeft !== SOLO_TURN_SECONDS) setTurnLeft(SOLO_TURN_SECONDS); }
   const soloTimer = !remote && !ended;
-  const turnPaused = askGiveUp || askExit || intro || showEnd || explain.length > 0 || finalIntro || pops.open || spotted != null || settings.open || photoBusy || tut.open;
+  // a power draw waiting: pick one (after any card pop-ups and explanations)
+  const pickOpen = !!g.powerPicks?.length && g.status === 'playing' && !g.endgame && !showEnd && !intro && !pops.open && explain.length === 0 && !finalIntro && !askGiveUp && !askExit;
+  const turnPaused = pickOpen || askGiveUp || askExit || intro || showEnd || explain.length > 0 || finalIntro || pops.open || spotted != null || settings.open || photoBusy || tut.open;
   const leftRef = useRef(turnLeft);
   leftRef.current = turnLeft;
   const pausedRef = useRef(turnPaused);
@@ -614,7 +628,10 @@ export default function Game({ engine: E, initial, slot, onExit, onNewPractice, 
           {amnesiaOn && <span className="fx bad" title={CARD_INFO.amnesia.text}><Icon name="amnesia" size={14} /><span className="lbl">Amnesia</span></span>}
           {g.effects.express && <span className="fx good" title={SEEKER_INFO.express.text}><Icon name="zap" size={14} /><span className="lbl">Express</span></span>}
           {g.effects.freeAsk && <span className="fx good" title={SEEKER_INFO.freeAsk.text}><Icon name="ticket" size={14} /><span className="lbl">Free ask</span></span>}
+          {g.toll && <span className="fx bad" title={CARD_INFO.toll.text}><Icon name="bridge" size={14} /><span className="lbl">Toll</span></span>}
+          {photoLocked(g) > 0 && <span className="fx bad" title={CARD_INFO.camera.text}><Icon name="camera" size={14} /><span className="lbl">Camera shy</span></span>}
           {g.effects.shield && <span className="fx good" title={SEEKER_INFO.shield.text}><Icon name="shield" size={14} /><span className="lbl">Shield</span></span>}
+          {g.effects.bullet && <span className="fx good" title={SEEKER_INFO.bullet.text}><Icon name="shinkansen" size={14} /><span className="lbl">Bullet</span></span>}
           <span className="hiderhand" title={`The hider holds ${g.hand.length} card(s)`}>
             {Array.from({ length: g.hand.length }).map((_, i) => <i key={i} />)}
             <span>{g.hand.length ? 'hider' : ''}</span>
@@ -672,16 +689,12 @@ export default function Game({ engine: E, initial, slot, onExit, onNewPractice, 
             </div>
             <button className="x" onClick={() => setAnswer(null)} aria-label="Close"><Icon name="close" size={18} /></button>
           </div>
-          {answer.rewards.length > 0 && (
+          {answer.rewards > 0 && (
             <div className="reward">
               <Icon name="cards" size={22} />
-              <span>
-                <b>Great question!</b> You earned {answer.rewards.map((c) => SEEKER_INFO[c].name).join(' and ')}.{' '}
-                <button className="btn violet" style={{ minHeight: 32, padding: '4px 10px', marginLeft: 4 }} onClick={() => { setAnswer(null); setTab('powers'); }}>Open powers</button>
-              </span>
+              <span><b>Great question!</b> You earned {answer.rewards > 1 ? `${answer.rewards} powers` : 'a power'}: pick one of two.</span>
             </div>
           )}
-          {answer.lost > 0 && <div className="small muted" style={{ marginTop: 8 }}>Your hand is full ({4} max): {answer.lost} power{answer.lost > 1 ? 's' : ''} lost.</div>}
         </section>
       )}
 
@@ -689,7 +702,7 @@ export default function Game({ engine: E, initial, slot, onExit, onNewPractice, 
         <section className="focus glass">
           <div className="head">
             <div className="grow">
-              <div className="kicker"><Icon name={CAT_ICON[selQ.cat]} size={14} />{CATEGORIES.find((c) => c.id === selQ.cat)?.label ?? 'First letter'} · targets highlighted</div>
+              <div className={'kicker tint-' + CAT_TINT[selQ.cat]}><Icon name={CAT_ICON[selQ.cat]} size={14} />{CATEGORIES.find((c) => c.id === selQ.cat)?.label ?? 'First letter'} · targets highlighted</div>
               <div className="qtext">“{selQ.ask}”</div>
             </div>
             <button className="x" onClick={() => setSelKey(null)} aria-label="Close"><Icon name="close" size={18} /></button>
@@ -728,16 +741,17 @@ export default function Game({ engine: E, initial, slot, onExit, onNewPractice, 
         <section className="focus glass">
           <div className="head">
             <div className="grow">
-              <div className="kicker"><Icon name="camera" size={14} />Take a picture · once per game</div>
+              <div className="kicker tint-photo"><Icon name="camera" size={14} />Take a picture · once per game</div>
               <div className="qtext">“{PHOTO_INFO[photoSel].ask}”</div>
               <p className="small muted" style={{ margin: '0 0 12px', lineHeight: 1.5 }}>{PHOTO_INFO[photoSel].text} Photos come from Wikimedia Commons; place names and captions are hidden.</p>
             </div>
             <button className="x" onClick={() => setPhotoSel(null)} aria-label="Close"><Icon name="close" size={18} /></button>
           </div>
           {photoUsed(g, photoSel) && <div className="warn">Not available: already used.</div>}
+          {g.toll && !g.effects.freeAsk && <div className="warn">Bridge Toll: this photo costs double.</div>}
           <div className="row">
-            <button className="btn primary" disabled={ended || photoBusy || busy || photoUsed(g, photoSel)} onClick={() => doPhoto(photoSel)}>
-              <Icon name="camera" size={18} />{g.effects.freeAsk ? 'Ask · free' : `Ask · +${PHOTO_COST} min`}
+            <button className="btn primary" disabled={ended || photoBusy || busy || photoUsed(g, photoSel) || photoLocked(g) > 0} onClick={() => doPhoto(photoSel)}>
+              <Icon name="camera" size={18} />{photoCost(g) ? `Ask · +${photoCost(g)} min` : 'Ask · free'}
             </button>
             <span className="small muted">Adds a 5 min time bonus at the end; the hider picks one of 2 cards. Free if no photo exists.</span>
           </div>
@@ -759,7 +773,7 @@ export default function Game({ engine: E, initial, slot, onExit, onNewPractice, 
             return (
               <>
                 {g.curse && <div className="warn">{CARD_INFO[g.curse].name}: {CARD_INFO[g.curse].text}{rm.extra ? ` (+${rm.extra} min)` : ''}</div>}
-                {rm.saved > 0 && <div className="good-note">Express Pass: {rm.saved} min of waiting skipped.</div>}
+                {rm.saved > 0 && <div className="good-note">{g.effects.bullet ? 'Bullet Ticket' : 'Express Pass'}{g.effects.bullet && g.effects.express ? ' and Express Pass' : ''}: {rm.saved} min saved.</div>}
                 {g.endgame && (() => {
                   const ws = windowSweep(g, journey);
                   return ws.swept.size || ws.spotted != null
@@ -859,7 +873,7 @@ export default function Game({ engine: E, initial, slot, onExit, onNewPractice, 
                 {CATEGORIES.map((c) => (
                   <button
                     key={c.id} role="tab" aria-selected={cat === c.id}
-                    className={'cat' + (cat === c.id ? ' on' : '') + (categoryLocked(c.id, ctx) ? ' locked' : '')}
+                    className={'cat tint-' + CAT_TINT[c.id] + (cat === c.id ? ' on' : '') + (categoryLocked(c.id, ctx) ? ' locked' : '')}
                     onClick={() => setCat(c.id)}
                   >
                     <Icon name={CAT_ICON[c.id]} size={16} />{c.label}
@@ -879,14 +893,15 @@ export default function Game({ engine: E, initial, slot, onExit, onNewPractice, 
                     </div>
                   ) : null;
                   if (cat === 'photo') {
+                    if (photoLocked(g)) return <div className="empty">Locked: Camera Shy, for {photoLocked(g)} more question{photoLocked(g) > 1 ? 's' : ''}.</div>;
                     return PHOTO_KINDS.map((k) => {
                       const used = photoUsed(g, k);
                       return (
-                        <button key={k} className={'tile' + (used ? ' dim' : '')} aria-pressed={photoSel === k} disabled={ended}
+                        <button key={k} className={'tile tint-photo' + (used ? ' dim' : '')} aria-pressed={photoSel === k} disabled={ended}
                           title={PHOTO_INFO[k].ask} onClick={() => { const on = photoSel === k; clearFocusCards(); setPhotoSel(on ? null : k); }}>
                           <span className="t-title">{PHOTO_INFO[k].name}</span>
                           {used ? <span className="why">already used</span> : null}
-                          <span className="t-meta"><span className="row" style={{ gap: 4 }}><Icon name={PHOTO_ICON[k]} size={13} />Photo</span><span className={'cost' + (g.effects.freeAsk ? ' free' : '')}>{g.effects.freeAsk ? 'FREE' : `+${PHOTO_COST}′`}</span></span>
+                          <span className="t-meta"><span className="row" style={{ gap: 4 }}><Icon name={PHOTO_ICON[k]} size={13} />Photo</span><span className={'cost' + (g.effects.freeAsk ? ' free' : '')}>{g.effects.freeAsk ? 'FREE' : `+${photoCost(g)}′`}</span></span>
                         </button>
                       );
                     });
@@ -903,7 +918,7 @@ export default function Game({ engine: E, initial, slot, onExit, onNewPractice, 
                     const cost = questionCost(g, q);
                     return (
                       <button
-                        key={q.key} className={'tile' + (q.spot ? ' lineride' : '') + (why ? ' dim' : '')} aria-pressed={selKey === q.key} disabled={ended}
+                        key={q.key} className={'tile tint-' + CAT_TINT[q.cat] + (q.spot ? ' lineride' : '') + (why ? ' dim' : '')} aria-pressed={selKey === q.key} disabled={ended}
                         title={q.ask}
                         onPointerEnter={(ev) => { if (ev.pointerType === 'mouse') setHoverKey(q.key); }}
                         onPointerLeave={(ev) => { if (ev.pointerType === 'mouse') setHoverKey(null); }}
@@ -966,7 +981,7 @@ export default function Game({ engine: E, initial, slot, onExit, onNewPractice, 
               )}
               {!g.endgame && g.seekerHand.length === 0 && g.candidates.length < POWER_UNLOCK && (
                 <div className="empty">
-                  No powers right now. Ask questions that rule out at least <b>25%</b> of the stations still possible to earn one (<b>60%</b> earns two). You can hold 4.
+                  No powers right now. Ask questions that rule out at least <b>25%</b> of the stations still possible to earn one (<b>60%</b> earns two). Each time you draw two and pick one: keep it, or use it now. You can hold 4.
                 </div>
               )}
               {g.seekerHand.map((k, i) => (
@@ -1063,6 +1078,7 @@ export default function Game({ engine: E, initial, slot, onExit, onNewPractice, 
       {settings.ui}
       {intro && <Countdown from={S[g.start].en} fromJa={S[g.start].ja} onDone={() => setIntro(false)} />}
       {explain.length > 0 && !showEnd && !finalIntro && !pops.open && !intro && <ExplainModal x={explain[0]} onClose={closeExplain} />}
+      {pickOpen && <PowerPick g={g} unlock={g.powerPicks![0].unlock} disabled={busy} onPick={doPick} />}
       {showEnd && ended && (
         <EndCard g={g} e={E} bonus={bonus} onClose={() => setShowEnd(false)} onExit={onExit} onNewPractice={onNewPractice} />
       )}
@@ -1134,7 +1150,9 @@ export function Log({ g, e, large }: { g: GameState; e: Engine; large?: boolean 
           case 'ride': return <li key={i} className="ride"><span className="tm">{fmtTime(l.time)}</span><span>Rode {S[l.from].en} → <b>{S[l.to].en}</b> · {fmtTime(l.minutes)}{l.extra ? ` +${l.extra} min curse` : ''}{l.saved ? ` −${l.saved} min express` : ''}{l.swept ? ` · ${l.swept} ruled out from the window` : ''}{l.spotted != null ? ` · spotted someone at ${S[l.spotted].en}` : ''}</span></li>;
           case 'curse': return <li key={i} className="bad"><span className="tm">{fmtTime(l.time)}</span><span>Hider plays <b>{CARD_INFO[l.card].name}</b>: {CARD_INFO[l.card].text}{l.detail ? ` (${l.detail})` : ''}</span></li>;
           case 'blocked': return <li key={i} className="good"><span className="tm">{fmtTime(l.time)}</span><span>Shield blocked <b>{CARD_INFO[l.card].name}</b>.</span></li>;
-          case 'reward': return <li key={i} className="good"><span className="tm">{fmtTime(l.time)}</span><span>Earned {l.cards.length ? <b>{l.cards.map((c) => SEEKER_INFO[c].name).join(', ')}</b> : 'nothing'}{l.lost ? ` (${l.lost} lost: hand full)` : ''}</span></li>;
+          case 'reward': return l.picked
+            ? <li key={i} className="good"><span className="tm">{fmtTime(l.time)}</span><span>{l.cards.length ? <>{l.used ? 'Picked and used' : 'Picked and kept'} <b>{SEEKER_INFO[l.cards[0]].name}</b></> : 'Took no power'}{l.left?.length ? ` · put back ${l.left.map((c) => SEEKER_INFO[c].name).join(', ')}` : ''}</span></li>
+            : <li key={i} className="good"><span className="tm">{fmtTime(l.time)}</span><span>Earned {l.cards.length ? <b>{l.cards.map((c) => SEEKER_INFO[c].name).join(', ')}</b> : 'nothing'}{l.lost ? ` (${l.lost} lost: hand full)` : ''}</span></li>;
           case 'power': return <li key={i} className="good"><span className="tm">{fmtTime(l.time)}</span><span>Used <b>{SEEKER_INFO[l.card].name}</b>{l.detail ? `: ${l.detail}` : ''}{l.removed ? ` · ${l.removed.toLocaleString('en')} ruled out` : ''}</span></li>;
           case 'endgame': return <li key={i} className="final"><span className="tm">{fmtTime(l.time)}</span><span><b>Final approach</b>: {l.left} stations left. Window, first-letter and Split tools unlocked.</span></li>;
           case 'split': return <li key={i} className="final"><span className="tm">{fmtTime(l.time)}</span><span><b>Split</b>: {l.text} · {l.removed} ruled out</span></li>;

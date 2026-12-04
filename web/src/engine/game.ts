@@ -1,5 +1,5 @@
 import { cardsOffered,
-  ASK_BONUS, CARD_INFO, DECK, HAND_LIMIT, REWARD_ONE, REWARD_TWO, SEEKER_DECK, SEEKER_HAND_LIMIT, cardValue,
+  ASK_BONUS, CARD_INFO, DECK, HAND_LIMIT, POWER_CHOICE, REWARD_ONE, REWARD_TWO, RIDE_CURSES, SEEKER_DECK, SEEKER_HAND_LIMIT, SEEKER_INFO, cardValue,
   type CardKind, type SeekerKind,
 } from './cards';
 import { stDist, type GameData, type Station } from './data';
@@ -19,7 +19,8 @@ export type LogEntry =
   | { t: 'curse'; card: CardKind; time: number; detail?: string }
   | { t: 'blocked'; card: CardKind; time: number }
   | { t: 'draw'; n: number; time: number }
-  | { t: 'reward'; cards: SeekerKind[]; lost: number; time: number; unlock?: boolean }
+  /** picked: chosen from a draw of POWER_CHOICE (used: played straight away, left: the one put back) */
+  | { t: 'reward'; cards: SeekerKind[]; lost: number; time: number; unlock?: boolean; picked?: boolean; used?: boolean; left?: SeekerKind[] }
   | { t: 'photo'; kind: PhotoKind; photo: Photo | null; cost: number; time: number; at: number }
   | { t: 'power'; card: SeekerKind; detail?: string; removed?: number; time: number }
   | { t: 'endgame'; left: number; time: number }
@@ -30,7 +31,7 @@ export type LogEntry =
   /** multiplayer: the seekers' turn timer ran out; minutes added to the hider's time */
   | { t: 'timeout'; minutes: number; time: number };
 
-export type PhotoKind = 'area' | 'station' | 'statue' | 'mountain' | 'shrine' | 'castle' | 'bridge';
+export type PhotoKind = 'area' | 'station' | 'statue' | 'mountain' | 'shrine' | 'castle' | 'bridge' | 'water' | 'food';
 export interface Photo {
   url: string;
   /** author and licence: only shown once the round is over (it can give the place away) */
@@ -41,7 +42,7 @@ export interface Photo {
   km?: number;
 }
 export const PHOTO_COST = 30;
-export const PHOTO_KINDS: PhotoKind[] = ['station', 'area', 'statue', 'mountain', 'shrine', 'castle', 'bridge'];
+export const PHOTO_KINDS: PhotoKind[] = ['station', 'area', 'statue', 'mountain', 'shrine', 'castle', 'bridge', 'water', 'food'];
 export const PHOTO_INFO: Record<PhotoKind, { name: string; ask: string; text: string }> = {
   station: { name: 'View from your station', ask: 'Send me a photo of the view from your station.', text: 'A photo taken within a few hundred metres of the hiding station, looking around, not at the station itself.' },
   area: { name: 'Somewhere nearby', ask: 'Send me a photo from somewhere within 20 km of your station.', text: 'A random photo taken within about 20 km of the hiding spot.' },
@@ -50,12 +51,16 @@ export const PHOTO_INFO: Record<PhotoKind, { name: string; ask: string; text: st
   shrine: { name: 'Closest shrine or temple', ask: 'Send me a photo of the shrine or temple closest to your station.', text: 'The closest Shinto shrine or Buddhist temple (within 8 km), and how far it is from the hiding spot.' },
   castle: { name: 'Closest castle', ask: 'Send me a photo of the castle closest to your station.', text: 'The closest castle or castle ruin (within 80 km), and how far it is from the hiding spot.' },
   bridge: { name: 'Closest bridge', ask: 'Send me a photo of the bridge closest to your station.', text: 'The closest notable bridge (within 12 km), and how far it is from the hiding spot.' },
+  water: { name: 'Largest body of water', ask: 'Send me a photo of the largest body of water near you.', text: 'The largest lake, reservoir, bay or lagoon within about 40 km, and how far it is from the hiding spot.' },
+  food: { name: 'Popular local food', ask: 'Send me a photo of the food popular where you are.', text: 'A dish the hider’s prefecture is known for. It shows the area, not the distance.' },
 };
 
 export interface Effects {
   express: boolean;
   freeAsk: boolean;
   shield: boolean;
+  /** Bullet Ticket: half the time on board on the next ride */
+  bullet?: boolean;
 }
 
 export interface GameState {
@@ -96,6 +101,12 @@ export interface GameState {
   qBonus?: number;
   /** multiplayer: cards drawn together, waiting for the hider to keep one */
   picks?: CardKind[][];
+  /** Bridge Toll: the seeker's next question or photo costs double */
+  toll?: boolean;
+  /** Camera Shy: photos locked until qCount reaches this */
+  photoLock?: number;
+  /** powers drawn POWER_CHOICE at a time, waiting for the seeker to keep or use one */
+  powerPicks?: { cards: SeekerKind[]; unlock?: boolean }[];
   /** the computer hider's personality (daily from PERSONA_EPOCH, and practice) */
   persona?: PersonaId;
   status: 'playing' | 'found' | 'gaveup';
@@ -261,19 +272,35 @@ export function hiderPlay(g0: GameState, index: number, cat?: Category): { state
     g.vetoArmed = true;
     return { state: g, message: 'Veto armed: the seeker’s next question will be refused.', ok: true };
   }
+  const out: LogEntry[] = [];
+  const blockedByShield = applyCurse(g, card, out, cat);
+  g.log.push(...out);
+  if (blockedByShield) return { state: g, message: `The seeker’s Shield blocked your ${info.name}.`, ok: true };
+  return { state: g, message: `${info.name} played.`, ok: true };
+}
+
+/** a curse hits the seeker (or the Shield); returns true when the Shield blocked it */
+function applyCurse(g: GameState, card: CardKind, out: LogEntry[], cat?: Category): boolean {
   if (g.effects.shield) {
     g.effects.shield = false;
-    g.log.push({ t: 'blocked', card, time: g.time });
-    return { state: g, message: `The seeker’s Shield blocked your ${info.name}.`, ok: true };
+    out.push({ t: 'blocked', card, time: g.time });
+    return true;
   }
+  let detail: string | undefined;
   if (card === 'amnesia') {
     g.amnesia = { cat: cat!, until: g.qCount + 3 };
-    g.log.push({ t: 'curse', card, time: g.time, detail: cat });
-  } else {
-    g.curse = card;
-    g.log.push({ t: 'curse', card, time: g.time });
-  }
-  return { state: g, message: `${info.name} played.`, ok: true };
+    detail = cat;
+  } else if (card === 'toll') g.toll = true;
+  else if (card === 'camera') g.photoLock = g.qCount + 3;
+  else if (card === 'lost') g.time += CARD_INFO.lost.minutes!;
+  else g.curse = card;
+  out.push({ t: 'curse', card, time: g.time, ...(detail ? { detail } : {}) });
+  return false;
+}
+
+/** Camera Shy: questions left before photos can be asked for again (0: not locked) */
+export function photoLocked(g: GameState): number {
+  return g.photoLock != null && g.qCount < g.photoLock ? g.photoLock - g.qCount : 0;
 }
 
 /** multiplayer: the hider throws a card away (used when their hand is over the limit) */
@@ -298,9 +325,11 @@ export function hiderKeep(g0: GameState, index: number): GameState {
 /** why the hider can't play this card right now (null: playable) */
 export function cardBlock(g: GameState, card: CardKind): string | null {
   if (CARD_INFO[card].type === 'bonus') return 'Counts automatically while the hider holds it.';
-  if ((card === 'cancelled' || card === 'signal') && g.curse) return `${CARD_INFO[g.curse].name} is already waiting for the seeker’s next ride.`;
+  if (RIDE_CURSES.includes(card) && g.curse) return `${CARD_INFO[g.curse].name} is already waiting for the seeker’s next ride.`;
   if (card === 'amnesia' && g.amnesia && g.qCount < g.amnesia.until) return 'Amnesia is already active.';
   if (card === 'veto' && g.vetoArmed) return 'A veto is already armed.';
+  if (card === 'toll' && g.toll) return 'A Bridge Toll is already waiting.';
+  if (card === 'camera' && photoLocked(g)) return 'Photos are already locked.';
   return null;
 }
 
@@ -310,8 +339,14 @@ export function powerBlock(g: GameState, card: SeekerKind): string | null {
   if (card === 'express' && g.effects.express) return 'An Express Pass is already active.';
   if (card === 'freeAsk' && g.effects.freeAsk) return 'A Free Question is already waiting.';
   if (card === 'shield' && g.effects.shield) return 'A Shield is already up.';
-  if (card === 'cleanse' && !g.curse && !(g.amnesia && g.qCount < g.amnesia.until)) return 'No curse to clear right now.';
+  if (card === 'bullet' && g.effects.bullet) return 'A Bullet Ticket is already active.';
+  if (card === 'cleanse' && !cursed(g)) return 'No curse to clear right now.';
   return null;
+}
+
+/** any curse active on the seeker right now */
+export function cursed(g: GameState): boolean {
+  return !!g.curse || !!(g.amnesia && g.qCount < g.amnesia.until) || !!g.toll || photoLocked(g) > 0;
 }
 
 /** upgrade a saved game from an older version */
@@ -370,11 +405,12 @@ export function photoUsed(g: GameState, kind: PhotoKind): boolean {
 /** the hider sends a photo; null means none could be found (free, can be tried again) */
 export function askPhoto(g0: GameState, kind: PhotoKind, photo: Photo | null): GameState {
   const g: GameState = structuredClone(g0);
-  if (g.status !== 'playing' || photoUsed(g, kind)) return g;
+  if (g.status !== 'playing' || photoUsed(g, kind) || photoLocked(g)) return g;
   const rng = new Rng(g.rng);
-  const cost = photo ? (g.effects.freeAsk ? 0 : PHOTO_COST) : 0;
+  const cost = photo ? photoCost(g) : 0;
   if (photo) {
     g.effects.freeAsk = false;
+    g.toll = false;
     g.qCount += 1;
   }
   g.time += cost;
@@ -398,7 +434,11 @@ export function preview(e: Engine, g: GameState, q: Question): { yes: Set<number
 }
 
 export function questionCost(g: GameState, q: Question): number {
-  return g.effects.freeAsk ? 0 : q.cost;
+  return g.effects.freeAsk ? 0 : q.cost * (g.toll ? 2 : 1);
+}
+
+export function photoCost(g: GameState): number {
+  return g.effects.freeAsk ? 0 : PHOTO_COST * (g.toll ? 2 : 1);
 }
 
 /** switch Final Approach on when few enough stations remain */
@@ -406,14 +446,13 @@ function checkEndgame(g: GameState) {
   // powers switch on below POWER_UNLOCK stations, with one free power to start
   if (!g.powersOn && g.status === 'playing' && g.candidates.length < POWER_UNLOCK) {
     g.powersOn = true;
-    const c = g.candidates.length > ENDGAME_AT ? g.seekerDeck.pop() : undefined;
-    if (c && g.seekerHand.length < SEEKER_HAND_LIMIT) {
-      g.seekerHand.push(c);
-      g.log.push({ t: 'reward', cards: [c], lost: 0, time: g.time, unlock: true });
-    }
+    if (g.candidates.length > ENDGAME_AT) offerPowers(g, new Rng(hashSeed(g.seedKey + ':unlock')), true);
   }
   if (!g.endgame && g.status === 'playing' && g.candidates.length <= ENDGAME_AT) {
     g.endgame = true;
+    // powers are locked from here: draws still waiting go back
+    for (const p of g.powerPicks ?? []) g.seekerDeck.unshift(...p.cards);
+    g.powerPicks = [];
     g.log.push({ t: 'endgame', left: g.candidates.length, time: g.time });
   }
 }
@@ -437,7 +476,7 @@ function drawCards(g: GameState, n: number, rng: Rng, out: LogEntry[]) {
     return;
   }
   // the computer hider keeps one card too: a curse it can play right now, else the most valuable card
-  const playable = (c: CardKind) => CARD_INFO[c].type === 'curse' && (c === 'amnesia' ? !g.amnesia || g.qCount >= g.amnesia.until : !g.curse);
+  const playable = (c: CardKind) => CARD_INFO[c].type === 'curse' && !cardBlock(g, c);
   // (the Trickster first makes sure it holds a Veto)
   let pick = g.persona === 'trickster' && !g.hand.includes('veto') ? drawn.indexOf('veto') : -1;
   if (pick < 0) pick = drawn.findIndex(playable);
@@ -448,18 +487,8 @@ function drawCards(g: GameState, n: number, rng: Rng, out: LogEntry[]) {
   const c = drawn[pick];
   g.discard.push(...drawn.filter((_, i) => i !== pick));
   if (playable(c)) {
-    if (g.effects.shield) {
-      g.effects.shield = false;
-      out.push({ t: 'blocked', card: c, time: g.time });
-    } else if (c === 'amnesia') {
-      const cats: Category[] = ['radar', 'matching', 'measuring', 'transit'];
-      const cat = rng.pick(cats);
-      g.amnesia = { cat, until: g.qCount + 3 };
-      out.push({ t: 'curse', card: c, time: g.time, detail: cat });
-    } else {
-      g.curse = c;
-      out.push({ t: 'curse', card: c, time: g.time });
-    }
+    const cat = c === 'amnesia' ? rng.pick<Category>(['radar', 'matching', 'measuring', 'transit']) : undefined;
+    applyCurse(g, c, out, cat);
     g.discard.push(c);
     return;
   }
@@ -475,21 +504,43 @@ function drawCards(g: GameState, n: number, rng: Rng, out: LogEntry[]) {
   }
 }
 
-function earnPowers(g: GameState, n: number, rng: Rng, out: LogEntry[]): SeekerKind[] {
-  const got: SeekerKind[] = [];
-  let lost = 0;
-  for (let i = 0; i < n; i++) {
+/** a power reward: POWER_CHOICE cards are drawn and wait for the seeker to keep or use one (pickPower) */
+function offerPowers(g: GameState, rng: Rng, unlock?: boolean) {
+  const cards: SeekerKind[] = [];
+  for (let i = 0; i < POWER_CHOICE; i++) {
     if (!g.seekerDeck.length) g.seekerDeck = rng.shuffle([...SEEKER_DECK]);
-    const c = g.seekerDeck.pop()!;
-    if (g.seekerHand.length >= SEEKER_HAND_LIMIT) {
-      lost++;
-      continue;
-    }
-    g.seekerHand.push(c);
-    got.push(c);
+    cards.push(g.seekerDeck.pop()!);
   }
-  if (got.length || lost) out.push({ t: 'reward', cards: got, lost, time: g.time });
-  return got;
+  (g.powerPicks ??= []).push(unlock ? { cards, unlock } : { cards });
+}
+
+/** the seeker chooses from the oldest waiting draw: keep a card (which < 0: neither), or use it straight away.
+ * The other card goes back under the deck. */
+export function pickPower(e: Engine, g0: GameState, which: number, use: boolean): PowerResult {
+  const set = g0.powerPicks?.[0];
+  if (!set || g0.status !== 'playing' || (which >= 0 && !set.cards[which])) return { state: g0, message: '' };
+  const card = which >= 0 ? set.cards[which] : null;
+  if (card && use && powerBlock(g0, card)) return { state: g0, message: '' };
+  if (card && !use && g0.seekerHand.length >= SEEKER_HAND_LIMIT) return { state: g0, message: '' };
+  let g: GameState = structuredClone(g0);
+  g.powerPicks!.shift();
+  const left = set.cards.filter((_, i) => i !== which);
+  g.seekerDeck.unshift(...left);
+  g.log.push({ t: 'reward', cards: card ? [card] : [], lost: 0, time: g.time, picked: true, left, ...(set.unlock ? { unlock: true } : {}), ...(card && use ? { used: true } : {}) });
+  if (!card) return { state: g, message: 'No power taken.' };
+  if (!use) {
+    g.seekerHand.push(card);
+    return { state: g, message: `${SEEKER_INFO[card].name} kept for later.` };
+  }
+  g.seekerHand.push(card);
+  const r = playPower(e, g, g.seekerHand.length - 1);
+  g = r.state;
+  return { state: g, message: r.message };
+}
+
+function earnPowers(g: GameState, n: number, rng: Rng): number {
+  for (let i = 0; i < n; i++) offerPowers(g, rng);
+  return n;
 }
 
 export interface AskResult {
@@ -497,7 +548,8 @@ export interface AskResult {
   vetoed: boolean;
   answer?: string;
   removed?: number;
-  rewards: SeekerKind[];
+  /** power draws earned (each waits in powerPicks for the seeker to choose) */
+  rewards: number;
   rewardLost: number;
   /** hider cards played as a result of this question (for first-time explanations) */
   hiderPlays: CardKind[];
@@ -515,6 +567,7 @@ export function ask(e: Engine, g0: GameState, q: Question): AskResult {
   const removed = before - keep.length;
   const cost = questionCost(g, q);
   g.effects.freeAsk = false;
+  g.toll = false;
   g.qCount += 1;
   // hider's veto: used when the answer would cut deep, or would nearly end the hunt
   const vi = g.mode === 'versus' ? -1 : g.hand.indexOf('veto');
@@ -532,7 +585,7 @@ export function ask(e: Engine, g0: GameState, q: Question): AskResult {
     g.vetoLock[q.key] = g.qCount + 3;
     g.log.push({ t: 'veto', text: q.ask, cost: vcost, time: g.time, at: g.here });
     g.rng = rng.state;
-    return { state: g, vetoed: true, rewards: [], rewardLost: 0, hiderPlays: ['veto'] };
+    return { state: g, vetoed: true, rewards: 0, rewardLost: 0, hiderPlays: ['veto'] };
   }
   g.time += cost;
   g.asked[q.key] = g.qCount;
@@ -543,25 +596,27 @@ export function ask(e: Engine, g0: GameState, q: Question): AskResult {
   // a good question earns the seeker powers
   const share = before ? removed / before : 0;
   const earn = before >= POWER_UNLOCK || g.endgame || keep.length <= ENDGAME_AT ? 0 : share >= REWARD_TWO ? 2 : share >= REWARD_ONE ? 1 : 0;
-  const rewards = earnPowers(g, earn, rng, extra);
-  const lostEntry = extra.find((l) => l.t === 'reward') as Extract<LogEntry, { t: 'reward' }> | undefined;
+  const rewards = earnPowers(g, earn, rng);
   g.qBonus = (g.qBonus ?? 0) + ASK_BONUS * q.draws;
   drawCards(g, cardsOffered(q.draws), rng, extra);
   g.log.push(...extra);
   checkEndgame(g);
   g.rng = rng.state;
   const hiderPlays = extra.filter((l) => l.t === 'curse').map((l) => (l as Extract<LogEntry, { t: 'curse' }>).card);
-  return { state: g, vetoed: false, answer: hideAns, removed, rewards, rewardLost: lostEntry?.lost ?? 0, hiderPlays };
+  return { state: g, vetoed: false, answer: hideAns, removed, rewards, rewardLost: 0, hiderPlays };
 }
 
 export function ridePenalty(g: GameState, j: Journey): number {
   if (g.curse === 'cancelled') return 45;
   if (g.curse === 'signal' && !g.effects.express) return Math.round(j.waitMinutes);
+  if (g.curse === 'slow') return Math.round(j.minutes * 0.5);
+  if (g.curse === 'missed') return 15 * Math.max(1, j.legs.filter((l) => l.line >= 0).length);
   return 0;
 }
 
 export function rideMinutes(g: GameState, j: Journey): { total: number; saved: number; extra: number } {
-  const saved = g.effects.express ? Math.round(j.waitMinutes) : 0;
+  const onBoard = Math.max(0, j.minutes - j.waitMinutes);
+  const saved = (g.effects.express ? Math.round(j.waitMinutes) : 0) + (g.effects.bullet ? Math.round(onBoard / 2) : 0);
   const extra = ridePenalty(g, j);
   return { total: Math.max(1, j.minutes - saved + extra), saved, extra };
 }
@@ -572,6 +627,7 @@ export function ride(e: Engine, g0: GameState, j: Journey): GameState {
   const { swept, spotted } = windowSweep(g, j);
   g.curse = null;
   g.effects.express = false;
+  g.effects.bullet = false;
   g.time += total;
   g.log.push({
     t: 'ride', from: g.here, to: j.to, minutes: Math.round(j.minutes), extra, saved,
@@ -706,16 +762,42 @@ export function playPower(e: Engine, g0: GameState, index: number): PowerResult 
       message = 'Shield up: the next curse will be blocked.';
       break;
     case 'cleanse': {
-      const had = (g.curse ? 1 : 0) + (g.amnesia && g.qCount < g.amnesia.until ? 1 : 0);
+      const had = cursed(g);
       g.curse = null;
       g.amnesia = null;
+      g.toll = false;
+      g.photoLock = undefined;
       message = had ? 'Curses cleared.' : 'No curse was active; nothing to clear.';
       break;
     }
-    case 'refund': {
-      const r = Math.min(15, g.time);
+    case 'refund':
+    case 'golden': {
+      const r = Math.min(card === 'golden' ? 45 : 15, g.time);
       g.time -= r;
+      detail = `−${r} min`;
       message = `${r} minutes refunded.`;
+      break;
+    }
+    case 'bullet':
+      g.effects.bullet = true;
+      message = 'Bullet Ticket ready: half the time on board on your next ride.';
+      break;
+    case 'lookout':
+    case 'announce':
+    case 'insider': {
+      const here = S[g.here];
+      const regionOf = (s: Station) => e.data.meta.prefs[s.pref]?.region ?? -1;
+      const test = card === 'lookout' ? (s: Station) => stDist(s, here) <= 25
+        : card === 'announce' ? (s: Station) => (s.pax ?? 0) > 10000
+          : (s: Station) => regionOf(s) === regionOf(S[g.hide]);
+      const yes = test(S[g.hide]);
+      const before = g.candidates.length;
+      g.candidates = g.candidates.filter((c) => test(S[c]) === yes);
+      removed = before - g.candidates.length;
+      detail = card === 'lookout' ? (yes ? 'within 25 km' : 'farther than 25 km')
+        : card === 'announce' ? (yes ? 'a busy station (over 10,000 a day)' : 'a quiet station (10,000 a day or fewer)')
+          : `in ${e.data.meta.regions[regionOf(S[g.hide])] ?? 'that region'}`;
+      message = `The hider is ${detail}. ${removed.toLocaleString('en')} stations ruled out.`;
       break;
     }
     case 'scout': {

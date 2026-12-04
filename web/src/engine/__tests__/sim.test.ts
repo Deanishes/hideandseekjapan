@@ -9,7 +9,10 @@ import { buildQuestions, categoryLocked } from '../questions';
 import { cardsOffered } from '../cards';
 import { cityOf } from '../city';
 import { applyAct, hourlyDraws, finishRound, joinMatch, maskGame, newMatch, nextRound, startMatch, startRound, totals, radiusFor, type Act } from '../versus';
-import { hiderPlay, tokyoStation, reachableWithin, askPhoto, photoUsed } from '../game';
+import { hiderPlay, tokyoStation, reachableWithin, askPhoto, photoUsed, pickPower, photoLocked, questionCost, rideMinutes } from '../game';
+import { DECK, SEEKER_DECK, SEEKER_INFO } from '../cards';
+import { ATTRACTIONS, lakeKm, nearestAttraction } from '../places';
+import { LOCAL_FOOD } from '../photo';
 
 function load(): GameData {
   const dir = join(__dirname, '../../../public/data');
@@ -49,6 +52,13 @@ function playBot(g: GameState, maxTurns = 120): GameState {
       const score = info / q.cost;
       if (score > bestScore) { bestScore = score; bestQ = q; }
     }
+    // a power draw: use the first usable card now, else keep it (exercises pick and every power)
+    if (g.powerPicks?.length) {
+      const set = g.powerPicks[0].cards;
+      const u = set.findIndex((k) => !powerBlock(g, k));
+      g = pickPower(E, g, u >= 0 ? u : 0, u >= 0).state;
+      continue;
+    }
     // play any power card straight away (exercises every power)
     const usable = g.seekerHand.findIndex((k) => !powerBlock(g, k));
     if (usable >= 0) { g = playPower(E, g, usable).state; continue; }
@@ -85,8 +95,9 @@ describe('engine', () => {
     g = playPower(E, g, 0).state; // free ask
     const tree = shortestTree(net, g.here);
     const q = buildQuestions(askContext(E, g, tree)).find((x) => x.key.startsWith('radar:100'))!;
-    const t0 = g.time; g = ask(E, g, q).state;
-    expect(g.time).toBe(t0);
+    g = ask(E, g, q).state;
+    // (a Lost Ticket the hider plays on the draw adds time of its own)
+    expect((g.log.find((l) => l.t === 'ask') as { cost: number }).cost).toBe(0);
     g = playPower(E, g, 0).state; // express
     const far = g.candidates.find((c) => c !== g.here)!;
     const j = journeyTo(net, shortestTree(net, g.here), far)!;
@@ -145,10 +156,10 @@ describe('engine', () => {
 
   it('powers are only earned below the unlock threshold', () => {
     let g = newGame(data, 'practice', 'medium', 'gate');
-    const q = buildQuestions(askContext(E, g, null)).find((x) => x.key.startsWith('radar:500'))!;
+    const q = buildQuestions(askContext(E, g, null)).find((x) => x.key.startsWith('radar:350'))!;
     const r = ask(E, g, q);
     expect(g.candidates.length).toBeGreaterThanOrEqual(POWER_UNLOCK);
-    expect(r.rewards).toEqual([]);
+    expect(r.rewards).toBe(0);
     // with few stations left, a big cut earns a power
     g = structuredClone(g);
     const H = S[g.hide];
@@ -158,7 +169,7 @@ describe('engine', () => {
     let earned = 0;
     for (const x of qs) {
       const rr = ask(E, g, x);
-      if (!rr.vetoed && rr.removed! / g.candidates.length >= 0.4) { earned = rr.rewards.length; break; }
+      if (!rr.vetoed && rr.removed! / g.candidates.length >= 0.4) { earned = rr.rewards; expect(rr.state.powerPicks?.at(-1)?.cards.length).toBe(2); break; }
     }
     expect(earned).toBeGreaterThan(0);
   });
@@ -329,8 +340,14 @@ describe('engine', () => {
     const after = ask(E, h, q).state;
     if (after.candidates.length < POWER_UNLOCK) {
       expect(after.powersOn).toBe(true);
-      expect(after.log.some((l) => l.t === 'reward' && l.unlock)).toBe(true);
-      expect(after.seekerHand.length).toBeGreaterThan(0);
+      expect(after.powerPicks?.[0]?.unlock).toBe(true);
+      expect(after.powerPicks?.[0]?.cards.length).toBe(2);
+      // keep one: it goes to the hand, the other back under the deck
+      const kept = pickPower(E, after, 0, false).state;
+      expect(kept.seekerHand).toEqual([after.powerPicks![0].cards[0]]);
+      expect(kept.seekerDeck[0]).toBe(after.powerPicks![0].cards[1]);
+      expect(kept.log.some((l) => l.t === 'reward' && l.unlock && l.picked)).toBe(true);
+      expect(kept.powerPicks).toEqual([]);
     }
     expect(POWER_UNLOCK).toBe(800);
     // photos: once each, a missing photo is free
@@ -387,5 +404,103 @@ describe('city questions', () => {
     const lr2 = qs.filter((q) => q.spot)[1] ?? lr;
     const c = ask(E, { ...b, asked: { ...b.asked, 'lineride:x:0': 1 } }, lr2).state;
     expect(availability(E, c, lr2, askContext(E, c, null))).toMatch(/used|already/);
+  });
+});
+
+describe('new cards, power picks and questions', () => {
+  it('hider curses: toll doubles the next question, camera locks photos, lost adds time, slow and missed slow a ride; Shield and Clear Signal still work', () => {
+    let g = newGame(data, 'versus', 'medium', 'curse-1');
+    g.hand = ['toll', 'camera', 'lost', 'slow', 'missed'];
+    const q = buildQuestions(askContext(E, g, null)).find((x) => x.key.startsWith('radar:100'))!;
+    g = hiderPlay(g, 0).state; // toll
+    expect(g.toll).toBe(true);
+    expect(questionCost(g, q)).toBe(q.cost * 2);
+    g = hiderPlay(g, 0).state; // camera
+    expect(photoLocked(g)).toBe(3);
+    expect(askPhoto(g, 'statue', { url: 'x', credit: 'y', page: 'z' }).time).toBe(g.time);
+    const t = g.time;
+    g = hiderPlay(g, 0).state; // lost ticket
+    expect(g.time).toBe(t + 20);
+    g = ask(E, g, q).state;
+    expect(g.toll).toBe(false);
+    expect(g.time).toBe(t + 20 + q.cost * 2);
+    g = hiderPlay(g, 0).state; // local trains only
+    expect(g.curse).toBe('slow');
+    expect(hiderPlay(g, 0).ok).toBe(false); // one ride curse at a time
+    const far = g.candidates.find((c) => c !== g.here)!;
+    const j = journeyTo(net, shortestTree(net, g.here), far)!;
+    expect(rideMinutes(g, j).extra).toBe(Math.round(j.minutes * 0.5));
+    g.seekerHand = ['cleanse', 'shield', 'bullet'];
+    g = playPower(E, g, 0).state;
+    expect(g.curse).toBe(null);
+    expect(photoLocked(g)).toBe(0);
+    g = playPower(E, g, 0).state; // shield
+    g = hiderPlay(g, 0).state; // missed: blocked
+    expect(g.curse).toBe(null);
+    expect(g.log.at(-1)!.t).toBe('blocked');
+    // bullet: half the time on board
+    g = playPower(E, g, 0).state;
+    const rm = rideMinutes(g, j);
+    expect(rm.saved).toBe(Math.round((j.minutes - j.waitMinutes) / 2));
+    expect(ride(E, g, j).effects.bullet).toBe(false);
+  });
+
+  it('new powers keep the hider and rule stations out; rare ones are rare', () => {
+    for (const k of ['lookout', 'announce', 'insider'] as const) {
+      const g = newGame(data, 'practice', 'medium', 'np-' + k);
+      g.seekerHand = [k];
+      const r = playPower(E, g, 0);
+      expect(r.state.candidates.includes(g.hide)).toBe(true);
+      expect(r.state.candidates.length).toBeLessThan(g.candidates.length);
+    }
+    const g = newGame(data, 'practice', 'medium', 'np-gold');
+    g.time = 100;
+    g.seekerHand = ['golden'];
+    expect(playPower(E, g, 0).state.time).toBe(55);
+    const rare = SEEKER_DECK.filter((k) => SEEKER_INFO[k].rare);
+    expect(rare.length / SEEKER_DECK.length).toBeLessThan(0.2);
+    for (const k of new Set(rare)) expect(SEEKER_DECK.filter((x) => x === k).length).toBe(1);
+    expect(DECK.length).toBe(20);
+  });
+
+  it('use now plays the picked power; a full hand can still use one; neither puts both back', () => {
+    let g = newGame(data, 'practice', 'medium', 'pick-1');
+    g.time = 60;
+    g.powerPicks = [{ cards: ['refund', 'scout'] }];
+    const deck = g.seekerDeck.length;
+    g = pickPower(E, g, 0, true).state;
+    expect(g.time).toBe(45);
+    expect(g.seekerHand).toEqual([]);
+    expect(g.seekerDeck.length).toBe(deck + 1);
+    expect(g.log.at(-1)!.t).toBe('power');
+    g.seekerHand = ['express', 'express', 'express', 'express'];
+    g.powerPicks = [{ cards: ['refund', 'scout'] }];
+    expect(pickPower(E, g, 0, false).message).toBe(''); // can't keep
+    const used = pickPower(E, g, 1, true).state;
+    expect(used.seekerHand.length).toBe(4);
+    const none = pickPower(E, g, -1, false).state;
+    expect(none.seekerDeck.slice(0, 2)).toEqual(['refund', 'scout']);
+    // versus: the pick goes through the hider's device
+    const v = newGame(data, 'versus', 'medium', 'pick-v');
+    v.powerPicks = [{ cards: ['refund', 'shield'] }];
+    const n = applyAct(E, v, { id: 'a', from: 'x', type: 'pickPower', which: 1, use: true } as Act);
+    expect(n?.effects.shield).toBe(true);
+  });
+
+  it('question changes: 350 km radar, tourist attraction, large lake, 20 min station names', () => {
+    const g = newGame(data, 'practice', 'medium', 'q-1');
+    const g2 = { ...g, candidates: g.candidates.slice(0, 100) };
+    const qs = buildQuestions(askContext(E, g2, null));
+    expect(qs.some((q) => q.key.startsWith('radar:350'))).toBe(true);
+    expect(qs.some((q) => q.key.startsWith('radar:500') || q.key.startsWith('match:hz') || q.key.startsWith('meas:city'))).toBe(false);
+    const tour = qs.find((q) => q.key.startsWith('match:tour'))!;
+    expect(tour.ask).toContain(ATTRACTIONS[nearestAttraction(S[g.here])].en);
+    expect(tour.answer(S[g.here])).toBe('y');
+    const lake = qs.find((q) => q.key.startsWith('meas:lake'))!;
+    expect(lake.group).toBe('Closer to a large lake');
+    // a station on the shore of Lake Biwa is close to a large lake; central Tokyo is far
+    expect(lakeKm(S[tokyoStation(data)])).toBeGreaterThan(30);
+    expect(qs.filter((q) => q.cat === 'name').every((q) => q.cost === 20)).toBe(true);
+    expect(LOCAL_FOOD.length).toBe(47);
   });
 });

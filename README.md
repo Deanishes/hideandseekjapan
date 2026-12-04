@@ -44,9 +44,9 @@ The built site is fully static. Game data is ~4.5 MB of JSON in `web/public/data
 * **Station complexes**: stations of different operators are grouped with MLIT's station
   group code plus same-name stations within 500 m; stations of different names within
   400 m get walking transfers.
-* **Questions** (`web/src/engine/questions.ts`): radar (2–500 km, each distance once), thermometer (3 uses), same region / prefecture / municipality / nearest airport / big city /
-  prefectural capital / Shinkansen stop / mains frequency (50/60 Hz) / line,
-  closer-than-me to the sea / an airport / the Shinkansen / a big city / a capital,
+* **Questions** (`web/src/engine/questions.ts`): radar (2–350 km, each distance once), thermometer (3 uses), same region / prefecture / municipality / nearest airport / big city /
+  prefectural capital / Shinkansen stop / major tourist attraction (`engine/places.ts`) / line,
+  closer-than-me to the sea / an airport / the Shinkansen / a large lake / a capital,
   higher up, busier (daily passengers), transit-type questions, reachable within N
   minutes, and kanji-in-the-name questions (endgame, ≤200 stations left).
 * **The hider** draws cards after each answer: time bonuses (added to your final time),
@@ -85,7 +85,7 @@ Unzip each into `data-raw/<zip name without .zip>/`, then `python3 pipeline/buil
 * Okinawa's monorail and a handful of isolated mountain funiculars are not playable
   (not connected to the main network).
 * Daily results and streaks are stored in the browser only; there is no server leaderboard yet.
-* Mains frequency is approximated by prefecture (Shizuoka split at the Fuji River).
+* Tourist attractions and large lakes are a fixed list with approximate coordinates (`engine/places.ts`).
 
 ## Licence
 

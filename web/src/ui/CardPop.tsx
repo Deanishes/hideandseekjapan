@@ -10,6 +10,7 @@ export interface Pop { id: number; tone: 'curse' | 'power' | 'blocked' | 'veto';
 const CURSE_ICON: Record<CardKind, string> = {
   bonus15: 'bonus', bonus30: 'bonus', bonus60: 'bonus', bonus5: 'bonus', bonus10: 'bonus', bonus20: 'bonus',
   cancelled: 'cancelled', signal: 'signal', amnesia: 'amnesia', veto: 'veto',
+  slow: 'train', missed: 'shuffle', toll: 'bridge', camera: 'camera', lost: 'ticket',
 };
 
 const CAT_NAME: Record<string, string> = { radar: 'Radar', matching: 'Matching', measuring: 'Measuring', transit: 'Transit' };
@@ -23,7 +24,9 @@ export function popFor(l: LogEntry, who: { seeker: string; hider: string }, note
     const c = CARD_INFO[l.card];
     return {
       tone: 'curse', kicker: `Curse played · ${who.hider}`, name: c.name, icon: CURSE_ICON[l.card], text: c.text,
-      note: l.card === 'amnesia' && l.detail ? `Locked: ${CAT_NAME[l.detail] ?? l.detail} questions.` : 'Clear it with the Clear Signal power, or block the next one with a Shield.',
+      note: l.card === 'amnesia' && l.detail ? `Locked: ${CAT_NAME[l.detail] ?? l.detail} questions.`
+        : l.card === 'lost' ? 'The time is gone. Block the next curse with a Shield.'
+          : 'Clear it with the Clear Signal power, or block the next one with a Shield.',
     };
   }
   if (l.t === 'blocked') {
