@@ -26,7 +26,7 @@
 .hx-c-hero { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1.1fr); gap: clamp(24px, 4vw, 64px); align-items: center; padding: clamp(32px, 6vw, 80px) 0 40px; }
 .hx-c h1 { font-size: clamp(40px, 5.6vw, 76px); }
 /* the start city in the headline: the names keep rolling up, one at a time, like a departure board */
-.city-roll { display: inline-grid; vertical-align: baseline; clip-path: inset(-0.1em -0.2em 0 -0.2em); }
+.city-roll { display: inline-grid; vertical-align: baseline; clip-path: inset(-0.4em -0.3em -0.3em -0.3em); }
 .city-roll > span { grid-area: 1 / 1; }
 .city-roll .cr-label { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
 .city-roll .cr-ghost { visibility: hidden; }
