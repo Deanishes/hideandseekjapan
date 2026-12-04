@@ -8,14 +8,13 @@ Read this first in a new session. It covers where everything lives, how to build
 |---|---|
 | Source code | `github.com/Deanishes/hideandseekjapan`, branch **`source`** (this branch). Work and commit here. |
 | Live site | Same repo, branch **`main`**: only the built site plus `CNAME` (`hideandseekjapan.com`) and `.nojekyll`. GitHub Pages deploys it. Never edit `main` by hand: `tools/deploy.sh` writes it. |
-| Temporary mirror | `github.com/Deanishes/dcc-site`, folder **`hide-and-seek-japan/` only**. Kept in sync until the custom domain has working HTTPS. **Never touch anything else in dcc-site** (for example `/kakurenbo/` and the rest of that site). |
+| Old mirror (retired) | `github.com/Deanishes/dcc-site` used to carry a copy in `hide-and-seek-japan/`; that folder was removed (history eb511c6) once hideandseekjapan.com worked. Don't publish there any more, and **never touch anything else in dcc-site** (for example `/kakurenbo/` and the rest of that site). |
 | Licence | MIT, © 2026 Dean Cook (`LICENSE`, also copied into the built site). |
 
 ## Setting up a fresh session
 
 ```sh
 git clone -b source https://github.com/Deanishes/hideandseekjapan
-git clone https://github.com/Deanishes/dcc-site          # only needed to update the mirror; put it next to the first clone
 cd hideandseekjapan/web && npm ci && npm run build && npx vitest run
 ```
 
@@ -23,7 +22,7 @@ Chromium and Playwright are preinstalled in Claude Code cloud sessions (`require
 
 ## Build, test, deploy
 
-1. **Type-check and build:** `cd web && npx tsc --noEmit -p . && npx vite build`. Vite's `base` is `./`, so the same build works at the domain root and in the dcc-site subfolder.
+1. **Type-check and build:** `cd web && npx tsc --noEmit -p . && npx vite build`. Vite's `base` is `./`, so the same build works at the domain root or in a subfolder.
 2. **Unit tests:** `cd web && npx vitest run`. Expect 38 tests in 3 files, including a 12-game bot balance run. `features.test.ts` covers personalities (and that dailies before `PERSONA_EPOCH` keep their recorded hiding spots), board validation, the share text and the chimes.
 3. **Browser tests:** `tools/e2e/run-all.sh`. It starts `vite preview` on :4173 and the local MQTT relay on :8883 (`tools/relay`, run `npm ci` there once) if they aren't running, then drives the real app.
    - Coverage: home, Info, Feedback, notes, the countdown in normal and reduced motion, a 1v1 match (waiting lobby, colour change, Ready, Activity pop-up), who-hides-first in the lobby, a 3-player group match (confirm votes, keep-a-card, hand-full, card pop-ups, tutorial), shared group notes, and `features.cjs`.
@@ -33,8 +32,8 @@ Chromium and Playwright are preinstalled in Claude Code cloud sessions (`require
    - The script leaves `vite preview` and the relay running, so a `| tail` on it never returns: read `/tmp/hsj-e2e-<name>.log` instead.
    - The test browser has no route to Wikimedia, so photo questions can't be tested end to end there.
    - Screenshots land in `tools/e2e/shots/`, which is git-ignored. Look at them. Multiplayer tests use `?broker=ws://localhost:8883` so they never touch public relays.
-4. **Deploy:** `DCC_DIR=../dcc-site tools/deploy.sh "Plain summary of the change"`.
-   - It commits and pushes `source`, then copies `web/dist` to `main` (keeping CNAME and .nojekyll). It finishes by replacing only `dcc-site/hide-and-seek-japan/` and pushing that.
+4. **Deploy:** `tools/deploy.sh "Plain summary of the change"`.
+   - It commits and pushes `source`, then copies `web/dist` to `main` (keeping CNAME and .nojekyll).
    - `DRY_RUN=1` skips the pushes. `COMMIT_TRAILER` appends attribution lines.
    - Afterwards, wait for both Pages builds: run `gh run list -L 1` in each repo until it reads `completed success`.
 
@@ -62,7 +61,6 @@ Chromium and Playwright are preinstalled in Claude Code cloud sessions (`require
   - On 3 Dec 2026 GitHub showed "DNS Check in Progress", with the certificate requested. Dean must tick **Enforce HTTPS** in the repo's Settings → Pages once it's available.
   - If it stays stuck, verify the domain at the account level (GitHub Settings → Pages → Add a domain → TXT record at Squarespace), then remove and re-add the custom domain.
   - The sandbox's network can't reach the domain or the Pages API. Ask Dean for screenshots.
-- **dcc-site mirror:** keep updating it on every deploy until HTTPS works on the domain, then ask Dean whether to stop.
 
 ## How the game works (code map)
 
